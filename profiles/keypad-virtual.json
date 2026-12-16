@@ -1,0 +1,11 @@
+{
+  "kind": "synthetic-hypothesis",
+  "semantics": "w1c-active-high",
+  "reset-inputs": "preserve-held",
+  "access": "secure-and-nonsecure-privileged",
+  "clock-hz": 39000000,
+  "control": 0,
+  "size": 2056,
+  "status": 0,
+  "mask": 0
+}

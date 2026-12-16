@@ -1,0 +1,16 @@
+{
+  "kind": "virtual-ftrtc011-v1",
+  "clock-source": "qemu-virtual",
+  "clock-hz": 32768,
+  "day-modulus": 32768,
+  "sync-cycles": 1,
+  "initial-sync-cycles": 1,
+  "epoch-seconds": 0,
+  "reset-control": 0,
+  "reset-isr": 0,
+  "alarm-seconds": 0,
+  "alarm-minutes": 0,
+  "alarm-hours": 0,
+  "access-policy": "secure-and-nonsecure-privileged",
+  "refresh-policy": "retain-bit-live-current"
+}

@@ -1,0 +1,16 @@
+{
+  "SPDX-License-Identifier": "GPL-2.0-or-later",
+  "kind": "virtual-fotg210-host-packets-v1",
+  "connector-policy": "virtual-full-speed-host",
+  "transfer-policy": "host-packets-nonsecure-dma",
+  "extension-policy": "audited-storage-only",
+  "feature-policy": "virtual-fifo4-endpoint8-hypothesis",
+  "clock-source": "qemu-virtual",
+  "usb-role": "device",
+  "access-policy": "secure-and-nonsecure-privileged",
+  "device-reset-ns": 1000,
+  "virtual-revision": 65536,
+  "virtual-features": 2304,
+  "fifo-slots": 4,
+  "noncontrol-endpoint-slots": 8
+}

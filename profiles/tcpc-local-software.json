@@ -1,0 +1,32 @@
+{
+  "SPDX-License-Identifier": "GPL-2.0-or-later",
+  "kind": "local-software-tcpci-startup-v1",
+  "access-policy": "secure-and-nonsecure-privileged",
+  "connector-policy": "no-external-vbus-no-peer",
+  "identity-policy": "local-unassigned-software-only",
+  "pd-policy": "startup-registers-only-no-packets",
+  "buffer-policy": "unimplemented-no-packet-io",
+  "compliance-policy": "incomplete-not-usb-if-certified",
+  "vendor-policy": "audited-rmw-storage-only",
+  "clock-source": "qemu-virtual",
+  "initialization-ns": 1000000,
+  "transition-ns": 1000000,
+  "resource-policy": "finite-5v-vconn-sink-force-discharge-alarms",
+  "alarm-high-reset": 1023,
+  "alarm-low-reset": 0,
+  "vendor-84-reset": 0,
+  "vendor-190-reset": 0,
+  "vendor-1a4-reset": 0,
+  "identity": {
+    "local-vendor-token": 17750,
+    "local-product-token": 21571,
+    "software-release": 256,
+    "type-c-release": 19,
+    "pd-revision": 12306,
+    "interface-revision": 8209,
+    "capabilities-1": 3277,
+    "capabilities-2": 0,
+    "input-capabilities": 0,
+    "output-capabilities": 0
+  }
+}

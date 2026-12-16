@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Open the native-firmware Evo desktop application."""
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "python"))
+try:
+    from desktop import main
+except ModuleNotFoundError as error:
+    if error.name != "tkinter":
+        raise
+    print("Evo needs Python Tk: install your distribution's python3-tk package.", file=sys.stderr)
+    raise SystemExit(2) from error
+
+raise SystemExit(main())

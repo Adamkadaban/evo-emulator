@@ -1,0 +1,50 @@
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local materials
+analysis/
+research/
+evidence/
+captures/
+*.log
+
+# Firmware and captured hardware inputs
+firmware/
+extracted/
+*.84b2
+*.84tb2
+*.84sb2
+*.83b2
+*.84pk2
+*.84tpk2
+*.84spk2
+*.83pk2
+
+# QEMU build and run artifacts
+runs/
+qemu/upstream/
+qemu/build/
+qemu/runs/
+qemu/profiles/
+qemu/private-state/
+*.bin
+*.img
+*.qcow2
+
+# Reference checkouts
+references/
+
+# Local tooling and OS data
+.re/
+.env
+*.key
+*.pem
+target/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+*.orig

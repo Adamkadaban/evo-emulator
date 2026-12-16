@@ -1,0 +1,79 @@
+{
+  "kind": "firmware-ui-regions-v1",
+  "source": "Visually verified native 7.0.0.3996 firmware, virtual product 1",
+  "dimensions": [320, 240],
+  "regions": {
+    "uploaded_python_file": {
+      "box": [0, 0, 285, 51],
+      "rgb_sha256": "a161964ace07f28335fa31677fd6ef16addcd86f1bbbacc12310d9acdb6e9be0"
+    },
+    "uploaded_python_result": {
+      "box": [0, 46, 290, 67],
+      "rgb_sha256": "6c27c8c2779cbbd9ec4b1d7f27614e4db8015c742536d07679f4be3259928fda"
+    },
+    "graph_square": {
+      "box": [0, 30, 320, 210],
+      "rgb_sha256": "95882cf40a3e23d86502702508bf589acd878a861985c2256f269fd74956440e"
+    },
+    "graph_trace": {
+      "box": [0, 204, 320, 36],
+      "rgb_sha256": "23800cd5be725510758c150105be4cd2a2ff04daa3cd26f0f347a05edf93d008"
+    },
+    "square_table": {
+      "box": [0, 30, 120, 173],
+      "rgb_sha256": "ebea2de4eaf0c0f4fe29777cf5db5f2a61324e010cdfd037bc98c30d547348e5"
+    },
+    "python_results": {
+      "box": [0, 48, 256, 82],
+      "rgb_sha256": "55425028f76e45759b09ed99f06a78373dd260f84f99255444ecff0308e57115"
+    },
+    "python_quit": {
+      "box": [55, 80, 210, 75],
+      "rgb_sha256": "3f60c7f7b23c2caad62938c251d11cc6b5020929f9f037608449d06315556573"
+    },
+    "information_title": {
+      "box": [100, 0, 140, 20],
+      "rgb_sha256": "c8aa4e177955f18d06f3edc86644ac2a0af3575a5dbf64e6650b2635bdd4fa15"
+    },
+    "selftest_title": {
+      "box": [100, 0, 140, 20],
+      "rgb_sha256": "90328909f781a3521cec738d218a7dec371f974ba3a85012acce0cf04a1d9cf9"
+    },
+    "selftest_boot_os": {
+      "box": [0, 100, 320, 22],
+      "rgb_sha256": "aa773bca99337938798a2c8acb296242ea0af585bdf6ecdec5fa2da7c9e4a856"
+    },
+    "selftest_boot_selftest": {
+      "box": [0, 100, 320, 22],
+      "rgb_sha256": "b10c1e8bbe51e32d7fbe6d3ef698fe4d6cbf2153010fb7adf920d4ebe412379a"
+    },
+    "home": {
+      "box": [0, 18, 320, 222],
+      "rgb_sha256": "5362e4de6f81c7869ff46c5296672c99f18f3790b014733ba9ce44909c8ebb0d"
+    },
+    "calculator": {
+      "box": [0, 0, 320, 24],
+      "rgb_sha256": "b79faa9b141928d1d9055a9eb96f7c21df7c0d9dcbce0c766dc14c9d70816c93"
+    },
+    "one_plus_one": {
+      "box": [0, 32, 320, 40],
+      "rgb_sha256": "dd5cec90790db03882b34a4d259c33e7d55793708476c9cd05cf2be814b0aa9d"
+    },
+    "two_plus_three": {
+      "box": [0, 32, 320, 40],
+      "rgb_sha256": "fc9cb1f4a25c74afe07fe3f135b3e68704145adfb27b9eb66e86b2dc67482aae"
+    },
+    "mode_angle": {
+      "box": [0, 18, 320, 16],
+      "rgb_sha256": "bf1f4bacbd96e561302ab96ec139af0378e56107641c8f0ef920664cb93f538e"
+    },
+    "calculator_degree": {
+      "box": [0, 0, 320, 24],
+      "rgb_sha256": "88369cfdc783b48f4dc8ade039b6936bee6e21d2de56483401c9bb479b90ae23"
+    },
+    "install_prompt": {
+      "box": [0, 88, 320, 62],
+      "rgb_sha256": "d64335eabd156fb94780ea10efcc4b45f2d7b77f365d49dcaec021bfb6de14c7"
+    }
+  }
+}

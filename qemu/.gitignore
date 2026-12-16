@@ -1,0 +1,9 @@
+/upstream/
+/build/
+/runs/
+/profiles/
+/private-state/
+__pycache__/
+*.bin
+*.img
+*.qcow2

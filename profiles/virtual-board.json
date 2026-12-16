@@ -1,0 +1,91 @@
+{
+  "kind": "virtual-ti84-evo-v1",
+  "profiles": {
+    "sysctrl": {
+      "kind": "synthetic-hypothesis",
+      "registers": {
+        "0x50200000": 0,
+        "0x50200004": 131073,
+        "0x50200008": 0,
+        "0x5020000c": 0,
+        "0x50200010": 33554432,
+        "0x50200014": 0,
+        "0x50200018": 0,
+        "0x5020001c": 13363,
+        "0x50200020": 0,
+        "0x5020004c": 0,
+        "0x50200050": 0,
+        "0x50200060": 0,
+        "0x50200070": 0,
+        "0x502000fc": 1114112
+      }
+    },
+    "mtb": {
+      "kind": "synthetic-hypothesis",
+      "registers": {"0xe0043018": 0}
+    },
+    "secctl": {
+      "kind": "synthetic-hypothesis",
+      "registers": {"0x50201014": 0}
+    },
+    "secctl-experiment": {
+      "kind": "synthetic-hypothesis",
+      "registers": {
+        "0x50201010": 0,
+        "0x50201020": 0,
+        "0x50201028": 0,
+        "0x50201060": 0,
+        "0x50201064": 0,
+        "0x50201068": 0,
+        "0x50201070": 0,
+        "0x50201074": 0,
+        "0x50201078": 0,
+        "0x50201080": 0,
+        "0x502010c0": 16
+      }
+    },
+    "timer": {
+      "kind": "synthetic-hypothesis",
+      "registers": {
+        "0x40101000": 0, "0x40101004": 0, "0x40101008": 0,
+        "0x4010100c": 0, "0x40101010": 0, "0x40101014": 0,
+        "0x40101018": 0, "0x4010101c": 0, "0x40101020": 0,
+        "0x40101024": 0, "0x40101028": 0, "0x4010102c": 0,
+        "0x40101030": 0, "0x40101034": 0, "0x40101038": 511
+      }
+    },
+    "watchdog": {
+      "kind": "synthetic-hypothesis",
+      "registers": {
+        "0x50203000": 0, "0x50203004": 0,
+        "0x5020300c": 0, "0x50203010": 0
+      }
+    },
+    "spi": {
+      "kind": "synthetic-hypothesis",
+      "registers": {
+        "0x50001010": 0, "0x50001020": 4352, "0x50001024": 0,
+        "0x50001030": 0, "0x50001034": 0, "0x50001054": 4096
+      },
+      "nor": {"part": "winbond-ef4018", "sr1": 36, "sr2": 2, "sr3": 96}
+    },
+    "ssp": {
+      "kind": "synthetic-hypothesis",
+      "registers": {
+        "0x40107000": 0, "0x40107004": 0, "0x40107008": 0,
+        "0x4010701c": 0, "0x40107064": 986880
+      },
+      "input-clock-hz": 39000000,
+      "access": "secure-or-nonsecure-privileged",
+      "virtual-panel": {"id0": 0, "id1": 4, "id2": 0}
+    }
+  },
+  "references": {
+    "gpio": "gpio-unplugged-comparator-high.json",
+    "keypad": "keypad-virtual.json",
+    "trng": "trng-virtual-host.json",
+    "rtc": "rtc-virtual.json",
+    "tcpc": "tcpc-local-software.json",
+    "fotg": "fotg-virtual-disconnected.json"
+  }
+}

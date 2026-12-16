@@ -1,0 +1,8 @@
+{
+  "kind": "synthetic-hypothesis",
+  "curve": "reference-ge-band",
+  "band": 0,
+  "settle-ns": 1000000,
+  "initial-sense": 1,
+  "reset": "preserve-band-and-sense"
+}

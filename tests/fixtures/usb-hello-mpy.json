@@ -1,0 +1,20 @@
+{
+  "kind": "synthetic-benign-mpy-v5",
+  "source": "print(2+3)\n",
+  "compiler_repository": "https://github.com/micropython/micropython",
+  "compiler_license": "MIT",
+  "compiler_version": "v1.17",
+  "compiler_commit": "7c54b6428058a236b8a48c93c255948ece7e718b",
+  "compiler_source_modified": false,
+  "compiler_flags": ["-mcache-lookup-bc", "-msmall-int-bits=31", "-s", "FUZ.py"],
+  "raw_mpy_sha256": "76afe299887fa0c6a40471f9a4dda73061bca87b27da459d811ff34d066eeea8",
+  "raw_mpy_bytes": 30,
+  "mpy_version": 5,
+  "feature_byte": 3,
+  "small_int_bits": 31,
+  "qstr_window": 32,
+  "native_code": false,
+  "firmware_qstr_checks": {"7": "<module>", "123": "print"},
+  "module_stem_source": "container kind0, independent of compiler source filename",
+  "v1_18_warning": "Version5 alone is insufficient: v1.18 removed the required lookup-cache encoding."
+}

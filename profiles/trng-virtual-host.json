@@ -1,0 +1,4 @@
+{
+  "kind": "virtual-entropy",
+  "source": "host-csprng"
+}
