@@ -1,0 +1,2 @@
+# Unified-diff context lines include a prefix space even when the source line is empty.
+qemu/integration.patch whitespace=-blank-at-eol

@@ -1,0 +1,65 @@
+{
+  "kind": "firmware-ui-regions-v1",
+  "source": "Visually verified native 7.1.0.4421 firmware, virtual product 1; product-0 rejection also matched",
+  "dimensions": [320, 240],
+  "boot_selection_available": false,
+  "boot_selection_note": "No Boot Select control is listed in the verified virtual-board Self-Test or Utilities menus.",
+  "regions": {
+    "graph_square": {
+      "box": [0, 30, 320, 210],
+      "rgb_sha256": "95882cf40a3e23d86502702508bf589acd878a861985c2256f269fd74956440e"
+    },
+    "graph_trace": {
+      "box": [0, 204, 320, 36],
+      "rgb_sha256": "23800cd5be725510758c150105be4cd2a2ff04daa3cd26f0f347a05edf93d008"
+    },
+    "square_table": {
+      "box": [0, 30, 120, 173],
+      "rgb_sha256": "18224ad2764856ed789354e3f6e6b4971e5edc95ec0f4a01a7db699340b92a32"
+    },
+    "python_results": {
+      "box": [0, 48, 256, 82],
+      "rgb_sha256": "55425028f76e45759b09ed99f06a78373dd260f84f99255444ecff0308e57115"
+    },
+    "python_quit": {
+      "box": [55, 80, 210, 75],
+      "rgb_sha256": "3f60c7f7b23c2caad62938c251d11cc6b5020929f9f037608449d06315556573"
+    },
+    "information_title": {
+      "box": [100, 0, 140, 20],
+      "rgb_sha256": "c8aa4e177955f18d06f3edc86644ac2a0af3575a5dbf64e6650b2635bdd4fa15"
+    },
+    "selftest_title": {
+      "box": [100, 0, 140, 20],
+      "rgb_sha256": "237c015ab389c13507b6eed3d8f2b2c0dabacc37032facbf9ae3920675c2b3dc"
+    },
+    "home": {
+      "box": [0, 18, 320, 222],
+      "rgb_sha256": "5362e4de6f81c7869ff46c5296672c99f18f3790b014733ba9ce44909c8ebb0d"
+    },
+    "calculator": {
+      "box": [0, 0, 320, 24],
+      "rgb_sha256": "b79faa9b141928d1d9055a9eb96f7c21df7c0d9dcbce0c766dc14c9d70816c93"
+    },
+    "one_plus_one": {
+      "box": [0, 32, 320, 40],
+      "rgb_sha256": "dd5cec90790db03882b34a4d259c33e7d55793708476c9cd05cf2be814b0aa9d"
+    },
+    "two_plus_three": {
+      "box": [0, 32, 320, 40],
+      "rgb_sha256": "fc9cb1f4a25c74afe07fe3f135b3e68704145adfb27b9eb66e86b2dc67482aae"
+    },
+    "mode_angle": {
+      "box": [0, 18, 320, 16],
+      "rgb_sha256": "bf1f4bacbd96e561302ab96ec139af0378e56107641c8f0ef920664cb93f538e"
+    },
+    "calculator_degree": {
+      "box": [0, 0, 320, 24],
+      "rgb_sha256": "88369cfdc783b48f4dc8ade039b6936bee6e21d2de56483401c9bb479b90ae23"
+    },
+    "install_prompt": {
+      "box": [0, 88, 320, 62],
+      "rgb_sha256": "d64335eabd156fb94780ea10efcc4b45f2d7b77f365d49dcaec021bfb6de14c7"
+    }
+  }
+}

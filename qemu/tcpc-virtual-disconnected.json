@@ -1,0 +1,14 @@
+{
+  "SPDX-License-Identifier": "GPL-2.0-or-later",
+  "kind": "virtual-ftcpd210-disconnected-v1",
+  "access-policy": "secure-and-nonsecure-privileged",
+  "connector-policy": "cc-open-no-vbus-no-partner",
+  "identity-policy": "unsupported",
+  "pd-policy": "unsupported",
+  "vendor-policy": "audited-rmw-storage-only",
+  "clock-source": "qemu-virtual",
+  "initialization-ns": 1000000,
+  "vendor-84-reset": 0,
+  "vendor-190-reset": 0,
+  "vendor-1a4-reset": 0
+}

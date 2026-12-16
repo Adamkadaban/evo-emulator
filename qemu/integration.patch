@@ -1,0 +1,503 @@
+diff --git a/hw/arm/Kconfig b/hw/arm/Kconfig
+--- a/hw/arm/Kconfig
++++ b/hw/arm/Kconfig
+@@ -1,3 +1,14 @@
++config TI84_EVO
++    bool
++    default y
++    depends on TCG && ARM
++    select ARM_V7M
++    select TZ_MPC
++    select SERIAL_MM
++    select PL110
++    select USB_EHCI_SYSBUS
++
++
+ config ARM_VIRT
+     bool
+     default y
+diff --git a/hw/arm/meson.build b/hw/arm/meson.build
+--- a/hw/arm/meson.build
++++ b/hw/arm/meson.build
+@@ -1,3 +1,4 @@
+ arm_common_ss = ss.source_set()
++arm_common_ss.add(when: 'CONFIG_TI84_EVO', if_true: files('ti84-evo.c', 'evo-ftspi020.c', 'evo-sha256.c', 'evo-ftssp010.c', 'evo-keypad.c', 'evo-trng.c', 'evo-ftrtc011.c', 'evo-ftcpd210.c', 'evo-fotg210.c'))
+ arm_common_ss.add(when: 'CONFIG_ARM_VIRT', if_true: files('virt.c'))
+ arm_common_ss.add(when: 'CONFIG_ACPI', if_true: files('virt-acpi-build.c'))
+diff --git a/hw/display/pl110.c b/hw/display/pl110.c
+--- a/hw/display/pl110.c
++++ b/hw/display/pl110.c
+@@ -12,14 +12,17 @@
+ #include "hw/core/sysbus.h"
+ #include "hw/core/qdev-properties.h"
+ #include "migration/vmstate.h"
++#include "migration/blocker.h"
+ #include "ui/console.h"
+ #include "framebuffer.h"
+ #include "ui/pixel_ops.h"
+ #include "qemu/timer.h"
+ #include "qemu/log.h"
+ #include "qemu/module.h"
++#include "qemu/rcu.h"
+ #include "qapi/error.h"
+ #include "qom/object.h"
++#include "system/dma.h"
+ 
+ #define PL110_CR_EN   0x001
+ #define PL110_CR_BGR  0x100
+@@ -28,6 +31,8 @@
+ #define PL110_CR_PWR  0x800
+ #define PL110_IE_NB   0x004
+ #define PL110_IE_VC   0x008
++#define PL110_IE_MBERROR 0x010
++#define PL111_DMA_MAX_BYTES (1024 * 1024 * 2)
+ 
+ enum pl110_bppmode
+ {
+@@ -77,6 +82,17 @@
+     uint32_t raw_palette[128];
+     qemu_irq irq;
+     MemoryRegion *fbmem;
++    bool attributed_dma;
++    bool panel_presentation;
++    bool panel_mv;
++    bool panel_enabled;
++    bool dma_secure;
++    AddressSpace *dma_as;
++    Error *dma_migration_blocker;
++    uint16_t dma_requester_id;
++    uint8_t *dma_frame;
++    bool dma_frame_valid;
++    uint64_t dma_generation;
+ };
+ 
+ static int vmstate_pl110_post_load(void *opaque, int version_id);
+@@ -126,7 +142,10 @@
+     pl111_id
+ };
+ 
+-#define COPY_PIXEL(to, from) do { *(uint32_t *)to = from; to += 4; } while (0)
++#define COPY_PIXEL(to, from) do { \
++    *(uint32_t *)to = from; \
++    to += deststep ? deststep : 4; \
++} while (0)
+ 
+ #undef RGB
+ #define BORDER bgr
+@@ -210,6 +229,72 @@
+   return (s->cr & PL110_CR_EN) && (s->cr & PL110_CR_PWR);
+ }
+ 
++static void pl111_blank_surface(PL110State *s)
++{
++    DisplaySurface *surface = qemu_console_surface(s->con);
++
++    memset(surface_data(surface), 0,
++           surface_stride(surface) * surface_height(surface));
++    qemu_console_update(s->con, 0, 0,
++                        surface_width(surface), surface_height(surface));
++}
++
++static void pl111_dma_invalidate(PL110State *s)
++{
++    s->dma_frame_valid = false;
++    s->dma_generation++;
++    pl111_blank_surface(s);
++}
++
++static void pl110_console_resize(PL110State *s, int width, int height)
++{
++    if (s->panel_presentation && s->panel_mv) {
++        qemu_console_resize(s->con, height, width);
++    } else {
++        qemu_console_resize(s->con, width, height);
++    }
++}
++
++static bool pl111_dma_geometry_valid(PL110State *s)
++{
++    return s->cols > 0 && s->cols <= 1024 &&
++           s->rows > 0 && s->rows <= 1024 &&
++           s->bpp == BPP_16_565 && (s->cr & 0x20) && !(s->cr & 0x80);
++}
++
++static void pl111_dma_scanout(PL110State *s)
++{
++    MemTxAttrs attrs = {
++        .unspecified = false,
++        .secure = s->dma_secure,
++        .user = false,
++        .requester_id = s->dma_requester_id,
++        /* MPC's blocked-I/O region must record violations, not be skipped. */
++        .memory = false,
++    };
++    uint64_t generation = s->dma_generation;
++    uint64_t length = (uint64_t)s->cols * s->rows * 2;
++    MemTxResult result = MEMTX_ERROR;
++
++    s->dma_frame_valid = false;
++    if (pl111_dma_geometry_valid(s) && length <= PL111_DMA_MAX_BYTES &&
++        (uint64_t)s->upbase + length <= (UINT64_C(1) << 32) &&
++        !(s->upbase & 3)) {
++        RCU_READ_LOCK_GUARD();
++        result = dma_memory_read(s->dma_as, s->upbase,
++                                 s->dma_frame, length, attrs);
++    }
++    if (result != MEMTX_OK || generation != s->dma_generation) {
++        pl111_dma_invalidate(s);
++        s->int_status |= PL110_IE_MBERROR;
++        qemu_log_mask(LOG_GUEST_ERROR,
++                      "pl111: attributed DMA rejected frame at 0x%x\n",
++                      s->upbase);
++        return;
++    }
++    s->dma_frame_valid = true;
++}
++
+ static bool pl110_update_display(void *opaque)
+ {
+     PL110State *s = (PL110State *)opaque;
+@@ -221,6 +306,18 @@
+     int last;
+ 
+     if (!pl110_enabled(s)) {
++        if (s->attributed_dma) {
++            pl111_dma_invalidate(s);
++        }
++        return true;
++    }
++    if (s->attributed_dma &&
++        (!s->dma_frame_valid || !pl111_dma_geometry_valid(s))) {
++        pl111_dma_invalidate(s);
++        return true;
++    }
++    if (s->panel_presentation && !s->panel_enabled) {
++        pl111_blank_surface(s);
+         return true;
+     }
+ 
+@@ -287,6 +384,21 @@
+         src_width <<= 2;
+         break;
+     }
++    if (s->attributed_dma) {
++        bool transpose = s->panel_presentation && s->panel_mv;
++        int row_step = transpose ? 4 : surface_stride(surface);
++        int pixel_step = transpose ? surface_stride(surface) : 0;
++
++        for (int row = 0; row < s->rows; row++) {
++            fn(s->palette,
++               surface_data(surface) + row * row_step,
++               s->dma_frame + row * src_width, s->cols, pixel_step);
++        }
++        qemu_console_update(s->con, 0, 0,
++                            surface_width(surface), surface_height(surface));
++        s->invalidate = 0;
++        return true;
++    }
+     first = 0;
+     if (s->invalidate) {
+         framebuffer_update_memory_section(&s->fbsection,
+@@ -313,11 +425,27 @@
+ {
+     PL110State *s = (PL110State *)opaque;
+     s->invalidate = 1;
+-    if (pl110_enabled(s)) {
+-        qemu_console_resize(s->con, s->cols, s->rows);
++    if (pl110_enabled(s) &&
++        (!s->attributed_dma || pl111_dma_geometry_valid(s))) {
++        pl110_console_resize(s, s->cols, s->rows);
+     }
+ }
+ 
++static void pl111_panel_input(void *opaque, int n, int level)
++{
++    PL110State *s = opaque;
++    bool *state = n == 0 ? &s->panel_mv : &s->panel_enabled;
++
++    if (*state == !!level) {
++        return;
++    }
++    *state = !!level;
++    if (pl110_enabled(s) && pl111_dma_geometry_valid(s)) {
++        pl110_console_resize(s, s->cols, s->rows);
++    }
++    pl110_update_display(s);
++}
++
+ static void pl110_update_palette(PL110State *s, int n)
+ {
+     DisplaySurface *surface = qemu_console_surface(s->con);
+@@ -357,8 +485,9 @@
+ static void pl110_resize(PL110State *s, int width, int height)
+ {
+     if (width != s->cols || height != s->rows) {
+-        if (pl110_enabled(s)) {
+-            qemu_console_resize(s->con, width, height);
++        if (pl110_enabled(s) &&
++            (!s->attributed_dma || (width > 0 && height > 0))) {
++            pl110_console_resize(s, width, height);
+         }
+     }
+     s->cols = width;
+@@ -380,6 +509,13 @@
+ {
+     PL110State *s = opaque;
+ 
++    if (s->attributed_dma) {
++        if (!pl110_enabled(s)) {
++            return;
++        }
++        pl111_dma_scanout(s);
++        pl110_update_display(s);
++    }
+     /* Fire the vertical compare and next base IRQs and re-arm */
+     s->int_status |= (PL110_IE_NB | PL110_IE_VC);
+     timer_mod(s->vblank_timer,
+@@ -447,6 +583,10 @@
+     /* For simplicity invalidate the display whenever a control register
+        is written to.  */
+     s->invalidate = 1;
++    if (s->attributed_dma &&
++        (offset < 0x1c || (offset >= 0x200 && offset < 0x400))) {
++        pl111_dma_invalidate(s);
++    }
+     if (offset >= 0x200 && offset < 0x400) {
+         /* Palette.  */
+         n = (offset - 0x200) >> 2;
+@@ -493,7 +633,9 @@
+         s->cr = val;
+         s->bpp = (val >> 1) & 7;
+         if (pl110_enabled(s)) {
+-            qemu_console_resize(s->con, s->cols, s->rows);
++            if (!s->attributed_dma || pl111_dma_geometry_valid(s)) {
++                pl110_console_resize(s, s->cols, s->rows);
++            }
+             timer_mod(s->vblank_timer,
+                       qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+                                         NANOSECONDS_PER_SECOND / 60);
+@@ -539,8 +681,34 @@
+ static const Property pl110_properties[] = {
+     DEFINE_PROP_LINK("framebuffer-memory", PL110State, fbmem,
+                      TYPE_MEMORY_REGION, MemoryRegion *),
++    DEFINE_PROP_BOOL("x-attributed-dma", PL110State, attributed_dma, false),
++    DEFINE_PROP_BOOL("x-panel-presentation", PL110State,
++                     panel_presentation, false),
++    DEFINE_PROP_BOOL("x-dma-secure", PL110State, dma_secure, false),
++    DEFINE_PROP_UINT16("x-dma-requester-id", PL110State, dma_requester_id, 0),
+ };
+ 
++static void pl111_dma_reset(DeviceState *dev)
++{
++    PL110State *s = PL110(dev);
++
++    /* Preserve legacy PL110/PL111 reset behavior unless explicitly enabled. */
++    if (!s->attributed_dma) {
++        return;
++    }
++    timer_del(s->vblank_timer);
++    memset(s->timing, 0, sizeof(s->timing));
++    memset(s->palette, 0, sizeof(s->palette));
++    memset(s->raw_palette, 0, sizeof(s->raw_palette));
++    memset(s->dma_frame, 0, PL111_DMA_MAX_BYTES);
++    s->cr = s->upbase = s->lpbase = s->int_status = s->int_mask = 0;
++    s->cols = s->rows = s->mux_ctrl = 0;
++    s->bpp = BPP_1;
++    s->invalidate = 1;
++    pl111_dma_invalidate(s);
++    pl110_update(s);
++}
++
+ static void pl110_realize(DeviceState *dev, Error **errp)
+ {
+     PL110State *s = PL110(dev);
+@@ -550,6 +718,24 @@
+         error_setg(errp, "'framebuffer-memory' property was not set");
+         return;
+     }
++    if (s->attributed_dma && s->version != VERSION_PL111) {
++        error_setg(errp, "attributed DMA requires PL111");
++        return;
++    }
++    if (s->panel_presentation && !s->attributed_dma) {
++        error_setg(errp, "panel presentation requires attributed PL111 DMA");
++        return;
++    }
++    if (s->attributed_dma) {
++        error_setg(&s->dma_migration_blocker,
++                   "experimental PL111 attributed DMA state cannot be migrated");
++        if (migrate_add_blocker(&s->dma_migration_blocker, errp) < 0) {
++            return;
++        }
++        s->dma_as = g_new0(AddressSpace, 1);
++        address_space_init(s->dma_as, s->fbmem, "pl111-attributed-dma");
++        s->dma_frame = g_malloc0(PL111_DMA_MAX_BYTES);
++    }
+ 
+     memory_region_init_io(&s->iomem, OBJECT(s), &pl110_ops, s, "pl110", 0x1000);
+     sysbus_init_mmio(sbd, &s->iomem);
+@@ -558,6 +744,25 @@
+                                    pl110_vblank_interrupt, s);
+     qdev_init_gpio_in(dev, pl110_mux_ctrl_set, 1);
+     s->con = qemu_graphic_console_create(dev, 0, &pl110_gfx_ops, s);
++    if (s->panel_presentation) {
++        qdev_init_gpio_in_named(dev, pl111_panel_input, "panel", 2);
++    }
++}
++
++static void pl110_finalize(Object *obj)
++{
++    PL110State *s = PL110(obj);
++
++    if (s->dma_frame) {
++        address_space_destroy_free(s->dma_as);
++        g_free(s->dma_frame);
++    }
++    if (s->dma_migration_blocker) {
++        migrate_del_blocker(&s->dma_migration_blocker);
++    }
++    if (s->vblank_timer) {
++        timer_free(s->vblank_timer);
++    }
+ }
+ 
+ static void pl110_init(Object *obj)
+@@ -588,6 +793,7 @@
+     set_bit(DEVICE_CATEGORY_DISPLAY, dc->categories);
+     dc->vmsd = &vmstate_pl110;
+     dc->realize = pl110_realize;
++    device_class_set_legacy_reset(dc, pl111_dma_reset);
+     device_class_set_props(dc, pl110_properties);
+ }
+ 
+@@ -596,6 +802,7 @@
+     .parent        = TYPE_SYS_BUS_DEVICE,
+     .instance_size = sizeof(PL110State),
+     .instance_init = pl110_init,
++    .instance_finalize = pl110_finalize,
+     .class_init    = pl110_class_init,
+ };
+ 
+diff --git a/hw/arm/armv7m.c b/hw/arm/armv7m.c
+index 68a1cbd..8ef78b1 100644
+--- a/hw/arm/armv7m.c
++++ b/hw/arm/armv7m.c
+@@ -377,6 +377,9 @@ static void armv7m_realize(DeviceState *dev, Error **errp)
+     qdev_pass_gpios(DEVICE(&s->nvic), dev, NULL);
+     qdev_pass_gpios(DEVICE(&s->nvic), dev, "SYSRESETREQ");
+     qdev_pass_gpios(DEVICE(&s->nvic), dev, "NMI");
++#ifdef CONFIG_TCG
++    qdev_pass_gpios(DEVICE(s->cpu), dev, "wfi-wake-request");
++#endif
+ 
+     /*
+      * We map various devices into the container MR at their architected
+diff --git a/include/hw/arm/armv7m.h b/include/hw/arm/armv7m.h
+index 7055596..0ab0129 100644
+--- a/include/hw/arm/armv7m.h
++++ b/include/hw/arm/armv7m.h
+@@ -38,6 +38,9 @@ OBJECT_DECLARE_SIMPLE_TYPE(ARMv7MState, ARMV7M)
+ 
+ /* ARMv7M container object.
+  * + Unnamed GPIO input lines: external IRQ lines for the NVIC
++ * + Named GPIO input wfi-wake-request (TCG): implementation-defined,
++ *   level-sensitive WFI wakeup, not an interrupt. Inactive when unconnected;
++ *   does not affect WFE or power on a stopped/off CPU.
+  * + Named GPIO output SYSRESETREQ: signalled for guest AIRCR.SYSRESETREQ.
+  *   If this GPIO is not wired up then the NVIC will default to performing
+  *   a qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET).
+diff --git a/target/arm/cpu.c b/target/arm/cpu.c
+index 787e4dc..15b5698 100644
+--- a/target/arm/cpu.c
++++ b/target/arm/cpu.c
+@@ -134,6 +134,25 @@ int arm_cpu_mmu_index(CPUState *cs, bool ifetch)
+ #endif /* CONFIG_TCG */
+ 
+ #ifndef CONFIG_USER_ONLY
++#ifdef CONFIG_TCG
++bool arm_cpu_wfi_wake_requested(ARMCPU *cpu)
++{
++    return arm_feature(&cpu->env, ARM_FEATURE_M) &&
++           cpu->power_state != PSCI_OFF &&
++           qatomic_load_acquire(&cpu->wfi_wake_request);
++}
++
++static void arm_cpu_set_wfi_wake_request(void *opaque, int n, int level)
++{
++    ARMCPU *cpu = opaque;
++
++    qatomic_store_release(&cpu->wfi_wake_request, !!level);
++    if (level) {
++        cpu_exit(CPU(cpu));
++    }
++}
++#endif
++
+ /*
+  * With SCTLR_ELx.NMI == 0, IRQ with Superpriority is masked identically with
+  * IRQ without Superpriority. Moreover, if the GIC is configured so that
+@@ -154,6 +173,13 @@ static bool arm_cpu_has_work(CPUState *cs)
+         return false;
+     }
+ 
++#ifdef CONFIG_TCG
++    if (cpu->env.halt_reason == HALT_WFI &&
++        arm_cpu_wfi_wake_requested(cpu)) {
++        return true;
++    }
++#endif
++
+     /*
+      * A wake-up event should only wake us if we are halted on a WFE
+      */
+@@ -1562,6 +1588,12 @@ static void arm_cpu_post_init(Object *obj)
+                                         "execution state ");
+     }
+ #ifndef CONFIG_USER_ONLY
++#ifdef CONFIG_TCG
++    if (arm_feature(&cpu->env, ARM_FEATURE_M)) {
++        qdev_init_gpio_in_named(DEVICE(cpu), arm_cpu_set_wfi_wake_request,
++                               "wfi-wake-request", 1);
++    }
++#endif
+     if (arm_feature(&cpu->env, ARM_FEATURE_CBAR) ||
+         arm_feature(&cpu->env, ARM_FEATURE_CBAR_RO)) {
+         qdev_property_add_static(DEVICE(obj), &arm_cpu_reset_cbar_property);
+diff --git a/target/arm/cpu.h b/target/arm/cpu.h
+index c0492c8..902d691 100644
+--- a/target/arm/cpu.h
++++ b/target/arm/cpu.h
+@@ -930,6 +930,9 @@ struct ArchCPU {
+ 
+     CPUARMState env;
+ 
++    /* External level: CPU-only reset must not consume the request. */
++    bool wfi_wake_request;
++
+     /* Coprocessor information */
+     GHashTable *cp_regs;
+     /* For marshalling (mostly coprocessor) register state between the
+@@ -1240,6 +1243,9 @@ extern const VMStateDescription vmstate_arm_cpu;
+ 
+ void arm_cpu_do_interrupt(CPUState *cpu);
+ void arm_v7m_cpu_do_interrupt(CPUState *cpu);
++#ifdef CONFIG_TCG
++bool arm_cpu_wfi_wake_requested(ARMCPU *cpu);
++#endif
+ 
+ typedef struct ARMGranuleProtectionConfig {
+     /* GPCCR_EL3 */
+diff --git a/target/arm/tcg/op_helper.c b/target/arm/tcg/op_helper.c
+index c4433be..058796b 100644
+--- a/target/arm/tcg/op_helper.c
++++ b/target/arm/tcg/op_helper.c
+@@ -385,7 +385,8 @@ void HELPER(wfi)(CPUARMState *env, uint32_t insn_len)
+     uint32_t excp;
+     int target_el = check_wfx_trap(env, false, &excp);
+ 
+-    if (cpu_has_work(cs)) {
++    /* Arm DDI 0553B.z B2.1.2 RHRMJ: implementation-defined WFI wakeup event. */
++    if (cpu_has_work(cs) || arm_cpu_wfi_wake_requested(env_archcpu(env))) {
+         /* Don't bother to go into our "low power state" if
+          * we would just wake up immediately.
+          */

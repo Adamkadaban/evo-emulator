@@ -1,0 +1,17 @@
+{
+  "kind": "synthetic-hypothesis",
+  "registers": {
+    "0x40107000": 0,
+    "0x40107004": 0,
+    "0x40107008": 0,
+    "0x4010701c": 0,
+    "0x40107064": 986880
+  },
+  "input-clock-hz": 39000000,
+  "access": "secure-privileged",
+  "virtual-panel": {
+    "id0": 0,
+    "id1": 4,
+    "id2": 0
+  }
+}
