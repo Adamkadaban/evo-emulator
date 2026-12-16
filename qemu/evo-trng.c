@@ -6,6 +6,7 @@
  * 0x100B2A3E six-word readout, 0x100B157C stop/ack.
  */
 #include "qemu/osdep.h"
+#include <glib/gstdio.h>
 #include "evo-trng.h"
 #include "crypto/random.h"
 #include "hw/core/sysbus.h"
@@ -292,7 +293,11 @@ static const MemoryRegionOps trng_ops = {
 static uint8_t *trng_load_file(const char *path, size_t max, size_t alignment,
                               size_t *length)
 {
+#ifdef _WIN32
+    int fd = g_open(path, O_RDONLY | O_BINARY | O_NOINHERIT, 0);
+#else
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+#endif
     struct stat st;
     uint8_t *data;
     size_t done = 0;

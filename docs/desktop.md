@@ -7,6 +7,34 @@ The Linux frontend requires Python 3.11+ with Tk (`python3-tk` on
 Debian/Ubuntu), GNU `timeout`, and the
 [custom QEMU build](../README.md#build-and-run).
 
+## Windows x64
+
+Install [MSYS2](https://www.msys2.org/) on Windows 10 (1809 or newer) or
+Windows 11. Open **MSYS2 UCRT64** and run `pacman -Syu`. If prompted to close
+the terminal, reopen UCRT64 and run `pacman -Syu` again.
+
+Install the build tools, native Windows Python, Tk and Windows process bindings:
+
+```bash
+pacman -S --needed git diffutils make bison flex \
+  mingw-w64-ucrt-x86_64-{gcc,glib2,pixman,pkgconf,ninja,meson,dtc} \
+  mingw-w64-ucrt-x86_64-{python,python-setuptools,python-wheel,python-pip,python-pywin32,tk}
+```
+
+From the repository root in UCRT64, build once in a short path without spaces
+and launch the app:
+
+```bash
+bash qemu/build.sh /c/evo-qemu
+python3 evo --qemu /c/evo-qemu/build/qemu-system-arm.exe
+```
+
+After saving setup, run `python3 evo` from UCRT64. This shell puts the native
+QEMU DLLs on `PATH`. Settings, working flash images and logs live under
+`%LOCALAPPDATA%\evo` by default. Use a short, private `--data-dir` if the
+session socket path exceeds 103 bytes. The `--install` shortcut and the
+headless runners below are Linux-only.
+
 ## First run
 
 Setup asks for four files:
@@ -18,7 +46,8 @@ Setup asks for four files:
 
 Picking a main flash file auto-fills sibling `security-banks.bin` and
 `sfdp.bin` paths if those fields are empty. Your choices are saved to
-`$XDG_CONFIG_HOME/evo/settings.json` (usually `~/.config/evo/settings.json`).
+`$XDG_CONFIG_HOME/evo/settings.json` (usually `~/.config/evo/settings.json`)
+on Linux or `%LOCALAPPDATA%\evo\settings.json` on Windows.
 
 You can also configure paths from the command line:
 
@@ -106,7 +135,8 @@ the firmware displays.
 
 **Keep firmware flash writes** is enabled by default. Evo creates a separate
 working NOR image under `$XDG_DATA_HOME/evo/states` (usually
-`~/.local/share/evo/states`), keyed by the hashes of your input files. Your
+`~/.local/share/evo/states`) on Linux or `%LOCALAPPDATA%\evo\states` on
+Windows, keyed by the hashes of your input files. Your
 original firmware files stay read-only, and corrupt state files are never
 silently replaced.
 
@@ -124,7 +154,15 @@ you need custom board flags or an external VNC viewer.
 
 ## Desktop tests
 
-Run the backend and UI tests with:
+To check the native Windows build without calculator firmware, run this from
+UCRT64. It boots a synthetic test image, connects to the display, sends input,
+pauses and resumes execution, then reopens the same working flash image.
+
+```bash
+python3 tests/test_desktop_backend.py --qemu /c/evo-qemu/build/qemu-system-arm.exe
+```
+
+On Linux, run the backend and UI tests with:
 
 ```sh
 python3 tests/test_desktop_backend.py --qemu /absolute/qemu-system-arm \

@@ -20,6 +20,7 @@ import desktop_settings as preferences
 from desktop_settings import Settings
 import run_virtual as runner
 from firmware_catalog import RELEASES, installed_release
+from paths import QEMU_BINARY
 
 BG = "#22262c"
 PANEL = "#181c21"
@@ -765,6 +766,8 @@ def main() -> int:
     for name in ("qemu", "flash", "security", "sfdp"):
         parser.add_argument(f"--{name}", type=Path)
     args = parser.parse_args()
+    if args.install and os.name == "nt":
+        parser.error("--install is Linux-only; run python3 evo from MSYS2 UCRT64")
     if args.board and args.flash:
         parser.error("--board selects its own flash image; omit --flash")
     if args.volatile and (args.configure or args.install or args.setup):
@@ -777,7 +780,7 @@ def main() -> int:
         settings = preferences.load(args.config)
         if args.board:
             args.flash = FIRMWARE / "boards" / args.board / "flash.bin"
-            args.qemu = args.qemu or Path(settings.qemu or FIRMWARE / "runtime" / "qemu-system-arm")
+            args.qemu = args.qemu or Path(settings.qemu or FIRMWARE / "runtime" / QEMU_BINARY)
             args.security = args.security or Path(settings.security or FIRMWARE / "hardware" / "security-banks.bin")
             args.sfdp = args.sfdp or Path(settings.sfdp or FIRMWARE / "hardware" / "sfdp.bin")
             inputs = runner.check_inputs(args.flash, args.security, args.sfdp)
@@ -797,7 +800,9 @@ def main() -> int:
             validate_paths(settings)
         if args.configure:
             preferences.save(args.config, settings)
-            command = f"evo --board {args.board}" if args.board else "evo"
+            command = "python3 evo" if os.name == "nt" else "evo"
+            if args.board:
+                command += f" --board {args.board}"
             print(f"Setup saved: {args.config}\nRun {command} to open the calculator.")
             return 0
         root = tk.Tk()
@@ -810,7 +815,10 @@ def main() -> int:
     def request_shutdown(signum, frame):
         app.shutdown_signal = signum
 
-    for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    signals = [signal.SIGINT, signal.SIGTERM]
+    if hasattr(signal, "SIGHUP"):
+        signals.append(signal.SIGHUP)
+    for signum in signals:
         previous[signum] = signal.signal(signum, request_shutdown)
     try:
         root.mainloop()

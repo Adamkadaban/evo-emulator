@@ -1,6 +1,6 @@
 <h1 align="center">evo-emulator</h1>
 
-<p align="center">Run TI-84 Evo firmware on your Linux desktop.</p>
+<p align="center">Run TI-84 Evo firmware on your Linux or Windows desktop.</p>
 
 <p align="center">
   <a href="https://www.qemu.org/"><img alt="QEMU 11.1.2" src="https://img.shields.io/badge/QEMU-11.1.2-ff8c00"></a>&nbsp;
@@ -49,6 +49,9 @@ enough, though the [offline composer](docs/firmware-composer.md) can combine a
 compatible flash image with a supported update bundle.
 
 ## Build and run
+
+On **Windows x64**, follow the [MSYS2 UCRT64 instructions](docs/desktop.md#windows-x64)
+to build and run the native desktop app without WSL.
 
 On Linux, install Python 3.11+ with Tk and venv, Git, GNU `timeout`, a C
 toolchain, Ninja, Meson, pkg-config, and development headers for GLib, pixman,

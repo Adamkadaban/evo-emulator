@@ -25,9 +25,10 @@ class DesktopSettingsTests(unittest.TestCase):
                                   shortcuts={"F12": "ON"})
         settings.save(self.path, value)
         self.assertEqual(settings.load(self.path), value)
-        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(self.path.parent.stat().st_mode & 0o777, 0o700)
-        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+        if os.name == "posix":
+            self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(self.path.parent.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(os.listdir(self.path.parent), [self.path.name])
 
     def test_failed_replace_preserves_previous_config_and_cleans_temporary_file(self):
         settings.save(self.path, settings.Settings())
@@ -36,7 +37,7 @@ class DesktopSettingsTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "storage error"):
                 settings.save(self.path, settings.Settings(scale=3))
         self.assertEqual(self.path.read_bytes(), original)
-        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+        self.assertEqual(os.listdir(self.path.parent), [self.path.name])
 
     def test_missing_config_returns_setup_defaults_without_writing(self):
         loaded = settings.load(self.path)
@@ -67,6 +68,7 @@ class DesktopSettingsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "32 KiB"):
             settings.load(self.path)
 
+    @unittest.skipIf(os.name == "nt", "creating Windows symlinks requires extra privileges")
     def test_symlink_is_not_followed_for_read_or_write(self):
         target = self.root / "target"
         target.write_text("unchanged")
@@ -96,12 +98,20 @@ class DesktopSettingsTests(unittest.TestCase):
                 self.root, initial | {key: "d" * 64}))
         self.assertFalse(path.exists())
 
+    @unittest.skipUnless(os.name == "nt", "Windows user profile")
+    def test_windows_settings_and_state_use_local_app_data(self):
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": str(self.root)}):
+            self.assertEqual(settings.config_path(), self.root / "evo/settings.json")
+            self.assertEqual(settings.data_path(), self.root / "evo")
+
+    @unittest.skipUnless(os.name == "posix", "XDG user profile")
     def test_xdg_locations_are_respected(self):
         with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root / "prefs"),
                                           "XDG_DATA_HOME": str(self.root / "data")}):
             self.assertEqual(settings.config_path(), self.root / "prefs/evo/settings.json")
             self.assertEqual(settings.data_path(), self.root / "data/evo")
 
+    @unittest.skipUnless(os.name == "posix", "POSIX launcher symlink")
     def test_install_is_idempotent_but_does_not_replace_another_command(self):
         source = self.root / "source"
         source.write_text("launcher")

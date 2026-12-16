@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Private, bounded Linux QEMU sessions; no GUI imports or guest-memory access."""
+"""Private, bounded desktop QEMU sessions; no GUI imports or guest-memory access."""
 
 from dataclasses import dataclass
 import json
@@ -19,8 +19,11 @@ from nor_state import (
 )
 from process_utils import bounded_command, process_group_options, stop_process
 from guest_observation import GuestObserver, StderrCapture, diagnostic_prefix, sample_registers
-from paths import PROFILES_DIR
+from paths import PROFILES_DIR, create_private_file
 import run_virtual
+
+if sys.platform == "win32":
+    import desktop_windows
 
 
 IO_TIMEOUT = 5.0
@@ -321,9 +324,7 @@ class _QMP:
 
 
 def _private_file(path: Path):
-    descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY
-                         | os.O_NOFOLLOW, 0o600)
-    return os.fdopen(descriptor, "wb")
+    return os.fdopen(create_private_file(path), "wb")
 
 
 def _write_json(path: Path, document: dict) -> None:
@@ -391,7 +392,7 @@ class DesktopSession:
     Start once. Invalid arguments raise ValueError; non-ready input or a full
     command queue raises RuntimeError. Frames coalesce without dropping other
     events. A stopped event follows cleanup, even for startup failure or a stop
-    before start. Linux parent death kills the owned watchdog/QEMU group.
+    before start. Parent death kills the owned watchdog/QEMU group.
     Results describe NOR persistence, not RAM snapshots or UI acceptance.
     """
 
@@ -407,6 +408,7 @@ class DesktopSession:
         self._frame_thread: threading.Thread | None = None
         self._frame_errors: queue.Queue = queue.Queue(1)
         self._process = None
+        self._job = None
         self._deadline: float | None = None
         self._qmp: _QMP | None = None
         self._sockets: list[socket.socket] = []
@@ -419,6 +421,7 @@ class DesktopSession:
         self._profile_hashes: dict[str, str] = {}
         self._binary_hash: str | None = None
         self._nor: Path | None = None
+        self._nor_lock = None
         self._header: bytes | None = None
         self._initial: dict | None = None
         self._observer = GuestObserver() if options.observe_guest else None
@@ -493,8 +496,8 @@ class DesktopSession:
 
     def _prepare(self) -> list[str]:
         options = self.options
-        if sys.platform != "linux":
-            raise ValueError("Desktop QEMU parent-death supervision requires Linux")
+        if sys.platform not in ("linux", "win32"):
+            raise ValueError("Desktop QEMU supervision requires Linux or Windows")
         if type(options.seconds) is not int or not 1 <= options.seconds <= 3600:
             raise ValueError("Session duration must be 1..3600 seconds")
         if type(options.create_nor_state) is not bool:
@@ -535,14 +538,17 @@ class DesktopSession:
             self._owns_output = self._output.is_dir()
             raise
         self._owns_output = True
-        os.chmod(self._output, 0o700)
-        for path in (self._output / "profiles").iterdir():
-            os.chmod(path, 0o600)
+        if os.name != "nt":
+            os.chmod(self._output, 0o700)
+            for path in self._profiles.values():
+                os.chmod(path, 0o600)
         self._profile_hashes = {
             key: digest(path) for key, path in self._profiles.items()
         }
         if options.nor_state is not None:
             self._nor = options.nor_state.absolute()
+            if sys.platform == "win32":
+                self._nor_lock = desktop_windows.lock_state(self._nor)
             if options.create_nor_state and not self._nor.exists():
                 create_state(self._inputs["flash"], self._profiles["spi"],
                              self._nor)
@@ -554,7 +560,7 @@ class DesktopSession:
             with _private_file(self._output / name):
                 pass
         command = [
-            str(binary), "-run-with", "exit-with-parent=on",
+            str(binary),
             "-machine", run_virtual.machine_option(
                 self._profiles, self._nor is not None, 1, True,
                 power_wake_request=True,
@@ -568,15 +574,21 @@ class DesktopSession:
         ]
         if self._nor is not None:
             command += block_arguments(self._nor)
-        command = [
-            sys.executable, "-E", "-s", "-S", str(Path(__file__).resolve()),
-            "--supervise", str(os.getpid()),
-            *bounded_command(command, options.seconds),
-        ]
+        supervisor = [sys.executable, "-E", "-s", "-S"]
+        if sys.platform == "win32":
+            lifetime = "windows-kill-on-job-close"
+            command = [*supervisor, desktop_windows.__file__, str(options.seconds), *command]
+        else:
+            lifetime = "linux-pdeathsig-supervised-owned-process-group"
+            command[1:1] = ["-run-with", "exit-with-parent=on"]
+            command = [
+                *supervisor, str(Path(__file__).resolve()), "--supervise", str(os.getpid()),
+                *bounded_command(command, options.seconds),
+            ]
         _write_json(self._output / "invocation.json", {
             "command": command, "cwd": str(self._output),
             "transport": "private-unix-qmp-rfb-3.8",
-            "parent_lifetime": "linux-pdeathsig-supervised-owned-process-group",
+            "parent_lifetime": lifetime,
             "input_sha256": self._before,
             "input_sha256_role": "immutable-seeds-not-effective-working-state",
             "qemu_binary_sha256": self._binary_hash,
@@ -608,16 +620,24 @@ class DesktopSession:
         )
 
     def _connect(self, filename: str, deadline: float) -> socket.socket:
-        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        connection.settimeout(0.2)
-        self._sockets.append(connection)
+        path = self._output / filename
         while not self._stop.is_set():
             if self._process.poll() is not None:
                 raise RuntimeError(f"QEMU exited before {filename} was ready")
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"QEMU did not create {filename}")
             try:
-                connection.connect(str(self._output / filename))
+                if sys.platform == "win32":
+                    connection = desktop_windows.connect(path)
+                else:
+                    connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    connection.settimeout(0.2)
+                    try:
+                        connection.connect(str(path))
+                    except OSError:
+                        connection.close()
+                        raise
+                self._sockets.append(connection)
                 return connection
             except (FileNotFoundError, ConnectionRefusedError):
                 self._stop.wait(0.02)
@@ -698,10 +718,14 @@ class DesktopSession:
                 except (OSError, ValueError, TimeoutError,
                         subprocess.TimeoutExpired) as error:
                     errors.append(f"Graceful QMP quit failed: {error}")
-            try:
+        try:
+            if self._job is not None:
+                self._job.Close()
+                self._process.wait(timeout=5)
+            elif self._process is not None:
                 stop_process(self._process)
-            except (OSError, subprocess.TimeoutExpired) as error:
-                errors.append(f"QEMU cleanup failed: {error}")
+        except (OSError, subprocess.TimeoutExpired) as error:
+            errors.append(f"QEMU cleanup failed: {error}")
         for connection in self._sockets:
             try:
                 connection.shutdown(socket.SHUT_RDWR)
@@ -790,12 +814,15 @@ class DesktopSession:
                 self._stderr_sink = (self._output / "stderr.log").open("ab")
                 self._deadline = (time.monotonic() + self.options.seconds
                                   - min(3.0, self.options.seconds / 2))
-                self._process = subprocess.Popen(
-                    command, stdout=stdout,
-                    stderr=subprocess.PIPE if self._observer is not None else self._stderr_sink,
-                    stdin=subprocess.DEVNULL, cwd=self._output,
-                    umask=0o077, **process_group_options(),
-                )
+                stderr = subprocess.PIPE if self._observer is not None else self._stderr_sink
+                if sys.platform == "win32":
+                    self._process, self._job = desktop_windows.launch(
+                        command, stdout=stdout, stderr=stderr, cwd=self._output)
+                else:
+                    self._process = subprocess.Popen(
+                        command, stdout=stdout, stderr=stderr, cwd=self._output,
+                        stdin=subprocess.DEVNULL, umask=0o077, **process_group_options(),
+                    )
                 if self._observer is not None:
                     self._capture = StderrCapture(
                         self._observer, self._process.stderr, self._stderr_sink)
@@ -841,6 +868,9 @@ class DesktopSession:
             except Exception as error:
                 errors.append(f"Could not verify final evidence: {error}")
                 result = {"outcome": "error", "output": str(self._output)}
+            finally:
+                if self._nor_lock is not None:
+                    self._nor_lock.Close()
             if self._observer is not None:
                 result["guest_observation"] = self._observer.report(
                     returncode=self._pre_cleanup_returncode, status_source="gnu-timeout",

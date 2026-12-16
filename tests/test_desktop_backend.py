@@ -535,6 +535,7 @@ class FixtureTests(unittest.TestCase):
         )
 
 
+@unittest.skipUnless(sys.platform == "linux", "uses Linux watchdog and UNIX socket fixtures")
 class SessionTests(FixtureTests):
     def setUp(self):
         super().setUp()
@@ -959,6 +960,7 @@ class MailboxTests(unittest.TestCase):
         self.assertEqual(backend.run_virtual.qemu_assets(Path("/nonexistent/desktop/qemu")), [])
 
 
+@unittest.skipUnless(sys.platform == "linux", "requires Linux process groups and prctl")
 class SupervisorTests(unittest.TestCase):
     def test_dead_parent_before_registration_never_launches_child(self):
         command = [sys.executable, "-E", "-s", "-S", backend.__file__,
@@ -1017,6 +1019,97 @@ class SupervisorTests(unittest.TestCase):
         self.assertLess(time.monotonic() - start, 5)
 
 
+@unittest.skipUnless(sys.platform == "win32", "requires Windows Job Objects")
+class WindowsSupervisorTests(unittest.TestCase):
+    def test_state_is_exclusive_until_owner_closes(self):
+        import desktop_windows
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "flash.img"
+            lock = desktop_windows.lock_state(state)
+            try:
+                with self.assertRaisesRegex(ValueError, "already in use"):
+                    desktop_windows.lock_state(state)
+            finally:
+                lock.Close()
+            desktop_windows.lock_state(state).Close()
+            self.assertEqual(os.listdir(directory), [])
+
+    def launch(self, seconds):
+        import desktop_windows
+
+        command = [sys.executable, "-E", "-s", "-S", desktop_windows.__file__,
+                   str(seconds), sys.executable, "-c",
+                   "import os, time; print(os.getpid(), flush=True); time.sleep(60)"]
+        process, job = desktop_windows.launch(command, stdout=subprocess.PIPE)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.wait, timeout=5)
+        self.addCleanup(job.Close)
+        return process, job
+
+    def test_independent_deadline(self):
+        process, _ = self.launch(1)
+        self.assertEqual(process.wait(timeout=5), 124)
+
+    def test_closing_job_terminates_watchdog_and_child(self):
+        import win32api
+        import win32con
+        import win32event
+
+        process, job = self.launch(60)
+        pid = int(process.stdout.readline())
+        child = win32api.OpenProcess(win32con.SYNCHRONIZE, False, pid)
+        self.addCleanup(child.Close)
+        job.Close()
+        process.wait(timeout=5)
+        self.assertEqual(win32event.WaitForSingleObject(child, 5000), win32event.WAIT_OBJECT_0)
+
+
+@unittest.skipUnless(NATIVE, "pass --qemu for a firmware-free desktop smoke test")
+class SyntheticSessionTests(FixtureTests):
+    def test_display_input_pause_and_state_reopen(self):
+        from test_machine import flash_image
+
+        flash_image(self.flash)
+        state = self.root / "working flash.img"
+        for index in range(2):
+            options = replace(self.options, qemu=NATIVE.qemu, seconds=30,
+                              output=self.root / f"run {index}", nor_state=state,
+                              create_nor_state=index == 0)
+            session = backend.DesktopSession(options)
+
+            def wait(kind):
+                deadline = time.monotonic() + 20
+                while time.monotonic() < deadline:
+                    event = session.events.get(timeout=max(0.01, deadline - time.monotonic()))
+                    if event.kind == "error":
+                        self.fail(event.data)
+                    if event.kind == kind:
+                        return event.data
+                self.fail(f"missing {kind}")
+
+            session.start()
+            try:
+                wait("ready")
+                frame = wait("frame")
+                self.assertEqual(len(frame.rgb), 3 * frame.width * frame.height)
+                session.send_keys([("ret", True), ("ret", False)])
+                session.set_paused(True)
+                self.assertTrue(wait("paused"))
+                session.set_paused(False)
+                self.assertFalse(wait("paused"))
+                session.stop()
+                result = wait("stopped")
+                self.assertEqual(result["outcome"], "stopped", result)
+                self.assertTrue(result["loaded_state_matches_initial"])
+                self.assertEqual(result["final_nor_state"], result["initial_nor_state"])
+            finally:
+                session.stop()
+                session._thread.join(15)
+                self.assertFalse(session.is_alive)
+
+
 @unittest.skipUnless(NATIVE, "pass --qemu and captured inputs for native smoke")
 class NativeSessionTests(FixtureTests):
     def test_native_duration_bound(self):
@@ -1042,9 +1135,11 @@ class NativeSessionTests(FixtureTests):
             session._thread.join(15)
             self.assertFalse(session.is_alive)
 
+    @unittest.skipUnless(sys.platform == "linux", "uses /proc and POSIX signals")
     def test_native_sigkill_parent_releases_nor_with_hour_budget(self):
         self.abrupt_parent(signal.SIGKILL)
 
+    @unittest.skipUnless(sys.platform == "linux", "uses /proc and POSIX signals")
     def test_native_sigterm_parent_releases_nor_with_hour_budget(self):
         self.abrupt_parent(signal.SIGTERM)
 
@@ -1230,11 +1325,14 @@ if __name__ == "__main__":
     parser.add_argument("--security", type=Path)
     parser.add_argument("--sfdp", type=Path)
     args, remaining = parser.parse_known_args()
-    if any((args.qemu, args.flash, args.security, args.sfdp)):
+    if args.qemu:
+        args.qemu = args.qemu.resolve(strict=True)
+        NATIVE = args
+        SyntheticSessionTests.__unittest_skip__ = False
+    if any((args.flash, args.security, args.sfdp)):
         if not all((args.qemu, args.flash, args.security, args.sfdp)):
             parser.error("native smoke requires --qemu --flash --security --sfdp")
-        for name in ("qemu", "flash", "security", "sfdp"):
+        for name in ("flash", "security", "sfdp"):
             setattr(args, name, getattr(args, name).resolve(strict=True))
-        NATIVE = args
         NativeSessionTests.__unittest_skip__ = False
     unittest.main(argv=[sys.argv[0], *remaining])
