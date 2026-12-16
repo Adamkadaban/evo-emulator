@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import tempfile
 
+from paths import QEMU_BINARY, sync_directory
+
 
 @dataclass
 class Settings:
@@ -19,10 +21,14 @@ class Settings:
 
 
 def config_path() -> Path:
+    if os.name == "nt":
+        return data_path() / "settings.json"
     return Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "evo/settings.json"
 
 
 def data_path() -> Path:
+    if os.name == "nt":
+        return Path(os.environ["LOCALAPPDATA"]) / "evo"
     return Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share"))) / "evo"
 
 
@@ -30,7 +36,7 @@ def load(path: Path) -> Settings:
     if path.is_symlink():
         raise ValueError("Settings must not be a symlink")
     if not path.exists():
-        binary = Path.home() / "evo-qemu/build/qemu-system-arm"
+        binary = Path.home() / "evo-qemu/build" / QEMU_BINARY
         return Settings(qemu=str(binary) if binary.is_file() else "")
     if not path.is_file() or path.stat().st_size > 32768:
         raise ValueError("Settings must be a regular, non-symlink file no larger than 32 KiB")
@@ -78,11 +84,7 @@ def save(path: Path, settings: Settings) -> None:
             os.fsync(stream.fileno())
         os.replace(temporary, path)
         temporary = None
-        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
+        sync_directory(path.parent)
     finally:
         if temporary is not None:
             temporary.unlink()

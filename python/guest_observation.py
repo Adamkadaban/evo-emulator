@@ -429,8 +429,9 @@ class GuestObserver:
                 signum = returncode - 128
             guest_lockup = bool(counts.get("guest_lockup"))
             controlled = deadline or termination == "harness-stop"
-            crash_signals = (signal.SIGABRT, signal.SIGBUS, signal.SIGFPE,
-                             signal.SIGILL, signal.SIGSEGV)
+            crash_signals = (signal.SIGABRT, signal.SIGFPE, signal.SIGILL, signal.SIGSEGV)
+            if hasattr(signal, "SIGBUS"):
+                crash_signals += (signal.SIGBUS,)
             host_crash = (not controlled and signum in crash_signals
                           and not (guest_lockup and signum == signal.SIGABRT))
             labels = []

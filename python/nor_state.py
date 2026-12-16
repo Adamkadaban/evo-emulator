@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import struct
 
+from paths import create_private_file, sync_directory
+
 MAIN_SIZE = 16 * 1024 * 1024
 TRAILER_SIZE = 4096
 STATE_SIZE = MAIN_SIZE + TRAILER_SIZE
@@ -140,20 +142,17 @@ def create_state(flash: Path, profile: Path, output: Path) -> dict:
     trailer[SECURITY_OFFSET:STATUS_OFFSET] = security
     trailer[STATUS_OFFSET:STATUS_OFFSET + 3] = header[128:131]
     trailer[-len(END_MARKER):] = END_MARKER
-    fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    fd = create_private_file(output)
     created = os.fstat(fd)
     try:
         with os.fdopen(fd, "wb") as stream:
-            os.fchmod(stream.fileno(), 0o600)
+            if os.name != "nt":
+                os.fchmod(stream.fileno(), 0o600)
             stream.write(main)
             stream.write(trailer)
             stream.flush()
             os.fsync(stream.fileno())
-        directory = os.open(output.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
+        sync_directory(output.parent)
     except BaseException:
         current = output.lstat()
         if (current.st_dev, current.st_ino) == (created.st_dev, created.st_ino):

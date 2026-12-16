@@ -8,6 +8,10 @@ fi
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 WORK=$1
+binary=qemu-system-arm
+if [[ ${MSYSTEM:-} == UCRT64 ]]; then
+  binary=qemu-system-arm.exe
+fi
 PIN=4fc49f46dc95d4a27de2509e7fceb2931e91faeb
 case "$WORK" in
   /*) ;;
@@ -16,6 +20,7 @@ esac
 mkdir -p "$WORK"
 if [[ ! -d "$WORK/upstream/.git" ]]; then
   git init -q "$WORK/upstream"
+  git -C "$WORK/upstream" config core.autocrlf false
   git -C "$WORK/upstream" remote add origin https://github.com/qemu/qemu.git
   git -C "$WORK/upstream" fetch --quiet --depth 1 origin "$PIN"
   git -C "$WORK/upstream" checkout --quiet --detach FETCH_HEAD
@@ -45,8 +50,8 @@ if [[ ! -f build.ninja ]]; then
   "$WORK/upstream/configure" --target-list=arm-softmmu \
     --without-default-features --enable-tcg --enable-pixman --enable-vnc --disable-docs
 fi
-ninja -j "${EVO_BUILD_JOBS:-2}" qemu-system-arm
-python3 - "$WORK" "$ROOT/ti84-evo.c" "$PIN" <<'PY'
+ninja -j "${EVO_BUILD_JOBS:-2}" "$binary"
+python3 - "$WORK" "$ROOT/ti84-evo.c" "$PIN" "$binary" <<'PY'
 import hashlib
 import json
 from pathlib import Path
@@ -54,7 +59,7 @@ import subprocess
 import sys
 
 work, machine, pin = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
-binary = work / "build/qemu-system-arm"
+binary = work / "build" / sys.argv[4]
 with binary.open("rb") as stream:
     digest = hashlib.sha256()
     for chunk in iter(lambda: stream.read(1024 * 1024), b""):
@@ -111,4 +116,4 @@ report = {
 }
 (work / "build/evo-build.json").write_text(json.dumps(report, indent=2) + "\n")
 PY
-printf 'Built: %s/build/qemu-system-arm\n' "$WORK"
+printf 'Built: %s/build/%s\n' "$WORK" "$binary"
