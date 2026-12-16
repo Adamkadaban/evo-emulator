@@ -27,6 +27,7 @@ TEXT = "#f1f4f7"
 MUTED = "#b1bcc6"
 BLUE = "#75dcff"
 BORDER = "#464e57"
+KEY_TIP = "Hover over a key to see its shortcuts."
 BOARDS = {release.board: release for release in RELEASES}
 FIRMWARE = Path(__file__).resolve().parent.parent / "firmware"
 FRENCH_70 = {
@@ -218,7 +219,7 @@ class App:
         self.release_jobs = {}
         self.key_state = KeyState(self.send_keys)
         self.status = tk.StringVar(value="Ready")
-        self.hint = tk.StringVar()
+        self.hint = tk.StringVar(value=KEY_TIP)
         self.hover = None
         self.scale = tk.IntVar(value=settings.scale)
         self.clock = tk.StringVar(value="Up to 1 hour")
@@ -279,7 +280,7 @@ class App:
         self.setup_button = ttk.Button(header, text="Setup", style="Face.TButton", command=self.setup)
         self.setup_button.pack(side="right")
         self.setup_button.bind("<Enter>", self.setup_hint)
-        self.setup_button.bind("<Leave>", lambda event: self.show_status())
+        self.setup_button.bind("<Leave>", lambda event: self.hint.set(KEY_TIP))
         view = tk.Menubutton(header, text="View ▾", bg=BG, fg=TEXT, relief="flat",
                              activebackground=BORDER, activeforeground=BLUE,
                              font=("DejaVu Sans", -12), takefocus=True)
@@ -332,7 +333,10 @@ class App:
         self.clock_label.pack(side="right", padx=8)
         self.message = tk.Label(self.root, textvariable=self.status, bg=BG, fg=MUTED, width=1,
                                 font=("DejaVu Sans", -11), anchor="w", justify="left")
-        self.message.pack(fill="x", padx=15, pady=(1, 7))
+        self.message.pack(fill="x", padx=15, pady=(2, 0))
+        self.hint_label = tk.Label(self.root, textvariable=self.hint, bg=BG, fg=MUTED, width=1,
+                                   font=("DejaVu Sans", -11), anchor="w", justify="left")
+        self.hint_label.pack(fill="x", padx=15, pady=(0, 6))
         self.arrange()
         self.scale.trace_add("write", self.scale_changed)
 
@@ -345,6 +349,7 @@ class App:
         self.bezel.grid(row=0, column=0, padx=(0, 0 if portrait else 18))
         self.keypad.grid(row=int(portrait), column=int(not portrait), pady=(8 if portrait else 0, 0))
         self.message.configure(wraplength=380 if portrait else 700)
+        self.hint_label.configure(wraplength=380 if portrait else 700)
         self.draw_frame()
         self.focus_display()
 
@@ -366,11 +371,6 @@ class App:
     def setup_hint(self, event):
         if self.session and self.session.is_alive:
             self.hint.set("Stop the calculator to change firmware.")
-            self.message.configure(textvariable=self.hint)
-
-    def show_status(self):
-        color = "#ffcf90" if self.ready and not self.persistent else MUTED
-        self.message.configure(textvariable=self.status, fg=color)
 
     def setup(self):
         self.release_keys()
@@ -474,8 +474,7 @@ class App:
         try:
             self.key_state.press(source, label)
             primary, second = self.legend(label)
-            self.hint.set(f"{primary} · native key input"
-                          + (f" · 2ND: {second}" if second else ""))
+            self.hint.set(f"Key: {primary}" + (f"  ·  2ND: {second}" if second else ""))
             self.paint_keys()
         except (ValueError, RuntimeError) as error:
             self.status.set(str(error))
@@ -539,11 +538,10 @@ class App:
             primary, second = self.legend(label)
             hosts = [host for host, target in (HOST | self.settings.shortcuts).items()
                      if target == label]
-            self.hint.set(f"{primary}  ·  Keyboard: {', '.join(hosts[:3])}"
+            self.hint.set(f"{primary}  ·  Keyboard: {', '.join(hosts[:3]) or 'unassigned'}"
                           + (f"  ·  2ND: {second}" if second else ""))
-            self.message.configure(textvariable=self.hint, fg=MUTED)
         else:
-            self.show_status()
+            self.hint.set(KEY_TIP)
 
     def paint_keys(self):
         desktop_keypad.paint_keys(self, self.hover)
@@ -700,7 +698,7 @@ class App:
                     self.status.set("Running · flash retained" if self.persistent
                                     else "Running · flash discarded on stop")
                     self.pause_button.configure(state="normal", text="Pause")
-                    self.show_status()
+                    self.message.configure(fg=MUTED if self.persistent else "#ffcf90")
                     self.display.focus_set()
                 elif event.kind == "paused":
                     self.pause_pending = False
@@ -720,7 +718,9 @@ class App:
                 elif event.kind == "stopped":
                     self.release_keys()
                     self.ready = False
-                    self.show_status()
+                    self.message.configure(fg=MUTED)
+                    self.hint.set(KEY_TIP)
+                    self.hint_label.configure(textvariable=self.hint, fg=MUTED)
                     self.paused = False
                     self.pause_pending = False
                     self.session_deadline = None
@@ -746,9 +746,8 @@ class App:
             if remaining <= 60 and not self.expiry_warning:
                 self.expiry_warning = True
                 self.clock_label.configure(fg="#ffb5a4")
-                self.hint.set("Session ending soon. Stop will discard unsaved RAM.")
-                self.status.set(self.hint.get())
-                self.show_status()
+                self.hint_label.configure(textvariable="", fg="#ffb5a4",
+                                          text="Session ending soon: unsaved RAM will be lost.")
 
 
 def main() -> int:

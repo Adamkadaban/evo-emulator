@@ -164,8 +164,14 @@ class DesktopUITests(unittest.TestCase):
         self.app.session_deadline = desktop.time.monotonic() + 45
         self.app.poll()
         self.assertIn("Stops in 00:", self.app.clock.get())
-        self.assertIn("unsaved RAM", self.app.hint.get())
+        self.app.set_hover("2ND")
+        self.session.events.put(Event("paused", True))
+        self.app.poll()
+        self.assertIn("unsaved RAM", self.app.hint_label.cget("text"))
         self.assertTrue(self.app.expiry_warning)
+        self.session.events.put(Event("stopped", {"outcome": "bounded-session-ended"}))
+        self.app.poll()
+        self.assertNotIn("unsaved RAM", self.app.hint_label.cget("text"))
 
     def test_frame_pixels_are_taken_directly_from_backend(self):
         self.app.scale.set(2)
@@ -208,13 +214,14 @@ class DesktopUITests(unittest.TestCase):
         self.assertEqual(self.app.display.winfo_width(), 640)
         self.assertLess(self.root.winfo_reqheight(), 708)
 
-    def test_hover_shows_shortcut_without_pressing_and_restores_status(self):
+    def test_hover_shows_shortcut_without_pressing_or_hiding_errors(self):
         x, y, w, h = self.app.key_rects["2ND"]
         self.app.pointer_move(SimpleNamespace(x=x + w // 2, y=y + h // 2))
-        self.assertIn("F6", self.app.message.cget("text"))
-        self.app.set_hover(None)
-        self.assertEqual(self.app.message.cget("text"), self.app.status.get())
+        self.assertIn("F6", self.app.hint_label.cget("text"))
         self.session.send_keys.assert_not_called()
+        self.session.send_keys.side_effect = RuntimeError("Input queue full")
+        self.app.pointer_down(SimpleNamespace(x=x + w // 2, y=y + h // 2))
+        self.assertEqual(self.app.message.cget("text"), "Input queue full")
 
     def test_cap_returns_to_rest_only_after_last_input_releases(self):
         def position():
@@ -222,6 +229,7 @@ class DesktopUITests(unittest.TestCase):
 
         rest = position()
         self.app.press_key("keyboard:1", "ENTER")
+        self.assertIn("ENTER", self.app.hint_label.cget("text"))
         down = position()
         self.assertGreater(down, rest)
         self.app.press_key("pointer", "ENTER")
