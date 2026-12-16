@@ -168,6 +168,7 @@ class DesktopUITests(unittest.TestCase):
         self.assertTrue(self.app.expiry_warning)
 
     def test_frame_pixels_are_taken_directly_from_backend(self):
+        self.app.scale.set(2)
         frame = Frame(2, 1, b"\xff\x00\x00\x00\xff\x00")
         self.session.events.put(Event("frame", frame))
         self.app.poll()
@@ -175,6 +176,59 @@ class DesktopUITests(unittest.TestCase):
         self.assertEqual(self.app.image.get(0, 0), (255, 0, 0))
         self.assertEqual(self.app.image.get(2, 0), (0, 255, 0))
         self.assertIn("2×", self.app.effective_scale.get())
+
+    def test_view_switch_reflows_live_screen_and_keeps_keys_in_bounds(self):
+        frame = Frame(320, 240, b"\x12\x34\x56" * (320 * 240))
+        self.session.events.put(Event("frame", frame))
+        self.app.poll()
+        with mock.patch.object(self.root, "winfo_screenheight", return_value=1080), \
+                mock.patch.object(self.root, "winfo_screenwidth", return_value=1920):
+            for scale in (1, 2, 3, 1):
+                self.app.scale.set(scale)
+                self.root.update_idletasks()
+                screen, pad = self.app.display, self.app.keypad
+                self.assertEqual(self.app.image.width(), 320 * scale)
+                self.assertEqual(self.app.image.height(), 240 * scale)
+                self.assertEqual(self.app.image.get(0, 0), (18, 52, 86))
+                if scale == 1:
+                    self.assertLess(screen.winfo_rooty() + screen.winfo_height(), pad.winfo_rooty())
+                else:
+                    self.assertLess(screen.winfo_rootx() + screen.winfo_width(), pad.winfo_rootx())
+                for x, y, w, h in self.app.key_rects.values():
+                    self.assertTrue(0 <= x < x + w <= pad.winfo_width())
+                    self.assertTrue(0 <= y < y + h <= pad.winfo_height())
+        self.session.stop.assert_not_called()
+
+    def test_small_display_falls_back_without_changing_preference(self):
+        with mock.patch.object(self.root, "winfo_screenheight", return_value=768), \
+                mock.patch.object(self.root, "winfo_screenwidth", return_value=1366):
+            self.app.scale.set(3)
+            self.root.update_idletasks()
+        self.assertEqual(self.app.settings.scale, 3)
+        self.assertEqual(self.app.display.winfo_width(), 640)
+        self.assertLess(self.root.winfo_reqheight(), 708)
+
+    def test_hover_shows_shortcut_without_pressing_and_restores_status(self):
+        x, y, w, h = self.app.key_rects["2ND"]
+        self.app.pointer_move(SimpleNamespace(x=x + w // 2, y=y + h // 2))
+        self.assertIn("F6", self.app.message.cget("text"))
+        self.app.set_hover(None)
+        self.assertEqual(self.app.message.cget("text"), self.app.status.get())
+        self.session.send_keys.assert_not_called()
+
+    def test_cap_returns_to_rest_only_after_last_input_releases(self):
+        def position():
+            return self.app.keypad.bbox(self.app.key_items["ENTER"])[1]
+
+        rest = position()
+        self.app.press_key("keyboard:1", "ENTER")
+        down = position()
+        self.assertGreater(down, rest)
+        self.app.press_key("pointer", "ENTER")
+        self.app.release_key("keyboard:1")
+        self.assertEqual(position(), down)
+        self.app.release_key("pointer")
+        self.assertEqual(position(), rest)
 
     def test_stopped_error_remains_visible_and_config_controls_reenable(self):
         with mock.patch.object(desktop.messagebox, "showerror") as show:

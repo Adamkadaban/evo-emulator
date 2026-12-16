@@ -1,7 +1,7 @@
 # Keyboard shortcuts
 
 Click the on-screen keys or use the following defaults on a US keyboard.
-Open **Keyboard** in the desktop app to see or change the bindings for your
+Open **View > Keyboard shortcuts** to see or change the bindings for your
 calculator. Letters press calculator buttons rather than inserting text.
 
 | Host key | Calculator button |

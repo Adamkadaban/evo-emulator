@@ -1,15 +1,37 @@
-# evo-emulator
+<h1 align="center">evo-emulator</h1>
 
-A QEMU emulator for the TI-84 Evo family of graphing calculators. The desktop
-app shows the calculator's own display alongside a clickable keypad. You can
-also use your keyboard, pause execution, and capture the screen at its native
-320 × 240 resolution.
+<p align="center">Run TI-84 Evo firmware on your Linux desktop.</p>
 
-![TI-84 Evo running OS 7.1.0.4421 with 2+3 evaluated to 5 on the left and the clickable keypad on the right](docs/desktop.png)
+<p align="center">
+  <a href="https://www.qemu.org/"><img alt="QEMU 11.1.2" src="https://img.shields.io/badge/QEMU-11.1.2-ff8c00"></a>&nbsp;
+  <a href="#supported-firmware"><img alt="7 supported firmware builds" src="https://img.shields.io/badge/firmware-7_builds-brightgreen"></a>&nbsp;
+  <a href="#licensing"><img alt="MIT and GPL-2.0-or-later" src="https://img.shields.io/badge/license-MIT_%2B_GPLv2%2B-blue"></a>&nbsp;
+  <img alt="Made with vibes" src="https://img.shields.io/badge/made_with-vibes-ff69b4">
+</p>
 
-The emulator runs unmodified calculator firmware on QEMU's Cortex-M33 core.
-It starts at BL2, approximating the state left by the missing on-chip ROM
-and BL1. It does not reproduce every hardware detail or timing characteristic.
+---
+
+Press **GRAPH** and the calculator's own firmware plots the curve. The
+desktop app sends key presses and displays the resulting pixels. There's
+no second implementation of the calculator's menus, math or graphing engine.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/desktop.png">
+    <img src="docs/desktop.gif" alt="TI-84 Evo OS 7.1 evaluating 2+3, plotting y=x², tracing the curve and opening its table" width="412">
+  </picture>
+</p>
+
+## How it works
+
+QEMU provides the Cortex-M33 CPU, interrupts and Arm TrustZone. This project
+adds the [Evo board](qemu/ti84-evo.c), its peripherals and a
+[small integration patch](qemu/integration.patch). The build fetches upstream
+QEMU rather than carrying a fork in this repository.
+
+The emulator runs unmodified firmware starting at BL2. It approximates the
+state left by the missing boot ROM and BL1, so hardware timing and startup
+behavior can differ from a physical calculator.
 
 ## Supported firmware
 
@@ -45,8 +67,9 @@ remembers the files for the next launch. If the calculator starts at
 Information, press **Enter**, then **0** at Self-Test. Select Calculator
 on the Home screen and press **Enter**.
 
-See the [desktop guide](qemu/desktop.md) for saved state, model presets and
-screenshots, or the [key bindings](qemu/keypad.md) for keyboard shortcuts.
+Click the keypad or use your [keyboard](qemu/keypad.md). Open **View** to
+enlarge the display. The [desktop guide](qemu/desktop.md) covers saved state,
+model presets and screenshots.
 
 ## Verification
 

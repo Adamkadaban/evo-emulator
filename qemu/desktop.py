@@ -14,19 +14,19 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from desktop_backend import DesktopSession, Frame, SessionOptions
-from desktop_keys import BY_LABEL, HOST, KEYS, KeyState, lookup
+from desktop_keys import BY_LABEL, HOST, KeyState, lookup
+import desktop_keypad
 import desktop_settings as preferences
 from desktop_settings import Settings
 import run_virtual as runner
 from firmware_catalog import RELEASES, installed_release
 
-BG = "#101820"
-PANEL = "#17232e"
-TEXT = "#edf3f6"
-MUTED = "#98abb9"
-BLUE = "#83c8fa"
-GREEN = "#92d5b2"
-BORDER = "#344957"
+BG = "#22262c"
+PANEL = "#181c21"
+TEXT = "#f1f4f7"
+MUTED = "#b1bcc6"
+BLUE = "#75dcff"
+BORDER = "#464e57"
 BOARDS = {release.board: release for release in RELEASES}
 FIRMWARE = Path(__file__).resolve().parent.parent / "firmware"
 FRENCH_70 = {
@@ -218,14 +218,14 @@ class App:
         self.release_jobs = {}
         self.key_state = KeyState(self.send_keys)
         self.status = tk.StringVar(value="Ready")
-        self.hint = tk.StringVar(value="Firmware pixels · native calculator input")
+        self.hint = tk.StringVar()
+        self.hover = None
         self.scale = tk.IntVar(value=settings.scale)
         self.clock = tk.StringVar(value="Up to 1 hour")
-        self.effective_scale = tk.StringVar(value="2× requested")
+        self.effective_scale = tk.StringVar()
         root.title("Evo")
         root.configure(bg=BG)
-        root.minsize(1020, 690)
-        root.geometry("1120x730")
+        root.resizable(False, False)
         self.style()
         self.layout()
         root.bind("<KeyPress>", self.key_down)
@@ -249,6 +249,15 @@ class App:
                         padding=(12, 7), focusthickness=2, focuscolor=BLUE)
         style.map("TButton", background=[("active", "#294152")],
                   foreground=[("disabled", "#637684")])
+        style.configure("Face.TButton", font=("DejaVu Sans", -12), width=0,
+                        padding=(7, 4), relief="flat", borderwidth=0,
+                        background=BG, foreground=TEXT, focuscolor=BLUE)
+        style.map("Face.TButton", background=[("active", BORDER)],
+                  foreground=[("disabled", "#88939d"), ("active", BLUE)])
+        style.configure("Run.Face.TButton", background="#383f48", borderwidth=1,
+                        bordercolor="#515b66", lightcolor="#383f48", darkcolor="#383f48")
+        style.map("Run.Face.TButton", background=[("disabled", BG), ("pressed", PANEL),
+                                                  ("active", "#495664")])
         style.configure("TCheckbutton", background=BG, foreground=TEXT)
         style.map("TCheckbutton", background=[("active", BG)])
         style.configure("TEntry", fieldbackground=PANEL, foreground=TEXT, padding=7)
@@ -263,133 +272,87 @@ class App:
 
     def layout(self):
         header = tk.Frame(self.root, bg=BG)
-        header.pack(fill="x", padx=24, pady=(20, 18))
-        tk.Label(header, text="Evo", font=("TkDefaultFont", 26, "bold"),
+        header.pack(fill="x", padx=14, pady=(6, 5))
+        tk.Label(header, text="Evo", font=("DejaVu Sans", -21, "bold", "italic"),
                  bg=BG, fg=TEXT).pack(side="left")
-        self.firmware_label = tk.StringVar(value="NATIVE FIRMWARE")
-        tk.Label(header, textvariable=self.firmware_label, font=("TkDefaultFont", 10),
-                 bg=BG, fg=MUTED).pack(side="left", padx=(15, 0), pady=(12, 0))
-        self.setup_button = ttk.Button(header, text="Setup", command=self.setup)
-        self.setup_button.pack(side="right", padx=(8, 0))
+        self.firmware_label = tk.StringVar(value="Graphing calculator")
+        self.setup_button = ttk.Button(header, text="Setup", style="Face.TButton", command=self.setup)
+        self.setup_button.pack(side="right")
         self.setup_button.bind("<Enter>", self.setup_hint)
-        ttk.Button(header, text="Keyboard", command=self.shortcuts).pack(side="right")
+        self.setup_button.bind("<Leave>", lambda event: self.show_status())
+        view = tk.Menubutton(header, text="View ▾", bg=BG, fg=TEXT, relief="flat",
+                             activebackground=BORDER, activeforeground=BLUE,
+                             font=("DejaVu Sans", -12), takefocus=True)
+        menu = tk.Menu(view, tearoff=False, bg=PANEL, fg=TEXT, selectcolor=BLUE,
+                       activebackground=BORDER, activeforeground=TEXT)
+        menu.add_command(label=self.effective_scale.get(), state="disabled")
+        menu.add_separator()
+        menu.configure(postcommand=lambda: menu.entryconfigure(0, label=self.effective_scale.get()))
+        for scale, label in enumerate(("Calculator  1×", "Wide  2×", "Wide  3×"), 1):
+            menu.add_radiobutton(label=label, variable=self.scale, value=scale)
+        menu.add_separator()
+        menu.add_command(label="Keyboard shortcuts…", command=self.shortcuts)
+        view.configure(menu=menu)
+        view.pack(side="right")
+        tk.Label(header, textvariable=self.firmware_label, font=("DejaVu Sans", -11),
+                 bg=BG, fg=MUTED).pack(side="left", padx=10, pady=(4, 0))
+
         body = tk.Frame(self.root, bg=BG)
-        body.pack(fill="both", expand=True, padx=24)
-        body.columnconfigure(0, weight=1)
-        body.columnconfigure(1, weight=0)
-        body.rowconfigure(0, weight=1)
-        display = tk.Frame(body, bg=BG)
-        display.grid(row=0, column=0, sticky="nsew", padx=(0, 24))
-        self.display = tk.Canvas(display, bg="#080d12", bd=0,
-                                 highlightthickness=1, highlightbackground=BORDER,
-                                 width=640, height=480, takefocus=True)
-        self.display.pack(fill="both", expand=True)
-        self.display.bind("<Configure>", lambda event: self.draw_frame())
+        body.pack(expand=True, padx=14)
+        self.bezel = tk.Frame(body, bg="#0e1115", highlightthickness=2,
+                              highlightbackground="#565f69")
+        self.display = tk.Canvas(self.bezel, bg="#10171b", bd=0,
+                                 highlightthickness=0, takefocus=True)
+        self.display.pack(padx=12, pady=10)
         self.display.bind("<ButtonPress-1>", lambda event: self.display.focus_set())
-        self.display.create_text(320, 220, text="Your calculator display", fill=MUTED,
-                                 font=("TkDefaultFont", 16), tags="placeholder")
-        self.display.create_text(320, 252, text="Start a session to run the original firmware.",
-                                 fill=MUTED, tags="placeholder")
-        under = tk.Frame(display, bg=BG)
-        under.pack(fill="x", pady=(12, 0))
-        under.columnconfigure(0, weight=1)
-        self.hint_label = tk.Label(under, textvariable=self.hint, bg=BG, fg=MUTED,
-                                  anchor="w", wraplength=470, justify="left")
-        self.hint_label.grid(row=0, column=0, sticky="ew", padx=(0, 12))
-        ttk.Button(under, text="Capture", command=self.capture).grid(row=0, column=1, sticky="e")
-        under.bind("<Configure>", lambda event: self.hint_label.configure(
-            wraplength=max(180, event.width - 145)))
-        keys = tk.Frame(body, bg=BG)
-        keys.grid(row=0, column=1, sticky="ne")
-        tk.Label(keys, text="CALCULATOR KEYPAD", bg=BG, fg=MUTED,
-                 font=("TkDefaultFont", 9)).pack(anchor="w", pady=(0, 8))
-        self.keypad = tk.Canvas(keys, bg=BG, width=394, height=506, bd=0,
+        self.keypad = tk.Canvas(body, bg=BG, width=384, height=472, bd=0,
                                 highlightthickness=0, takefocus=True)
-        self.keypad.pack()
         self.keypad.bind("<ButtonPress-1>", self.pointer_down)
         self.keypad.bind("<Motion>", self.pointer_move)
-        self.keypad.bind("<Leave>", lambda event: self.hint.set(
-            "Firmware pixels · native calculator input"))
+        self.keypad.bind("<Leave>", lambda event: self.set_hover(None))
         self.key_rects = {}
-        self.key_fills = {}
         self.key_items = {}
         self.legends = {}
         self.legend_items = {}
-        for index, key in enumerate(KEYS):
-            x, y, w, h = self.key_rect(index)
-            self.key_rects[key.label] = (x, y, w, h)
-            fill = "#223646"
-            if key.label == "2ND":
-                fill = "#205373"
-            elif key.label == "ALPHA":
-                fill = "#255143"
-            elif key.label == "ENTER":
-                fill = "#235b77"
-            elif key.label.isdigit() or key.label in (".", "(-)"):
-                fill = "#344757"
-            self.key_fills[key.label] = fill
-            self.key_items[key.label] = self.keypad.create_rectangle(
-                x, y, x + w, y + h, fill=fill, outline=BORDER)
-            if key.second:
-                secondary = "CATLG" if key.second == "CATALOG" else key.second
-                second_item = self.keypad.create_text(x + 5, y + 9, text=secondary, anchor="w",
-                                                      fill="#a2d6ff", font=("TkDefaultFont", 8))
-            if key.alpha:
-                alphabetic = "SPC" if key.alpha == "SPACE" else key.alpha
-                self.keypad.create_text(x + w - 5, y + 9, text=alphabetic, anchor="e",
-                                       fill="#a9efcc", font=("TkDefaultFont", 8))
-            primary_item = self.keypad.create_text(x + w / 2, y + h * 0.65, text=key.label,
-                                                   fill=TEXT, font=("TkDefaultFont", 9, "bold"))
-            if key.second and key.label in FRENCH_71:
-                self.legend_items[key.label] = (primary_item, second_item)
-        tk.Label(keys, text="Top left: 2ND functions     Top right: ALPHA characters",
-                 bg=BG, fg=MUTED, font=("TkDefaultFont", 9)).pack(anchor="w", pady=(6, 0))
+        desktop_keypad.draw_keypad(self)
+        tk.Frame(self.root, bg=BORDER, height=1).pack(fill="x", padx=14, pady=(7, 3))
         footer = tk.Frame(self.root, bg=BG)
-        footer.pack(fill="x", padx=24, pady=(20, 18))
-        self.start_button = ttk.Button(footer, text="Start", command=self.start)
+        footer.pack(fill="x", padx=10)
+        self.start_button = ttk.Button(footer, style="Run.Face.TButton", text="Start", command=self.start)
         self.start_button.pack(side="left")
-        self.pause_button = ttk.Button(footer, text="Pause", command=self.pause, state="disabled")
-        self.pause_button.pack(side="left", padx=8)
-        self.stop_button = ttk.Button(footer, text="Stop", command=lambda: self.stop(confirm=True),
-                                     state="disabled")
+        self.pause_button = ttk.Button(footer, style="Run.Face.TButton", text="Pause",
+                                       command=self.pause, state="disabled")
+        self.pause_button.pack(side="left", padx=(5, 10))
+        self.stop_button = ttk.Button(footer, style="Run.Face.TButton", text="Stop",
+                                      command=lambda: self.stop(confirm=True), state="disabled")
         self.stop_button.pack(side="left")
-        tk.Label(footer, textvariable=self.status, bg=BG, fg=TEXT, anchor="w",
-                 wraplength=330).pack(side="left", fill="x", expand=True, padx=16)
-        self.clock_label = tk.Label(footer, textvariable=self.clock, bg=BG, fg=MUTED)
-        self.clock_label.pack(side="left", padx=(0, 12))
-        scale_box = ttk.Combobox(footer, textvariable=self.scale, values=(1, 2, 3),
-                                state="readonly", width=3, takefocus=False)
-        scale_box.pack(side="right")
-        scale_box.bind("<<ComboboxSelected>>", lambda event: self.focus_display())
-        tk.Label(footer, text="Display scale", bg=BG, fg=MUTED).pack(side="right", padx=8)
-        tk.Label(display, textvariable=self.effective_scale, bg=BG, fg=MUTED,
-                 font=("TkDefaultFont", 8)).pack(anchor="e", pady=(3, 0))
+        ttk.Button(footer, style="Run.Face.TButton", text="Capture", command=self.capture).pack(side="right")
+        self.clock_label = tk.Label(footer, textvariable=self.clock, bg=BG, fg=MUTED,
+                                    font=("DejaVu Sans", -11))
+        self.clock_label.pack(side="right", padx=8)
+        self.message = tk.Label(self.root, textvariable=self.status, bg=BG, fg=MUTED, width=1,
+                                font=("DejaVu Sans", -11), anchor="w", justify="left")
+        self.message.pack(fill="x", padx=15, pady=(1, 7))
+        self.arrange()
         self.scale.trace_add("write", self.scale_changed)
 
-    @staticmethod
-    def key_rect(index):
-        if index == 8:
-            return 3 * 80 + 40, 50, 72, 34
-        if index in (9, 10, 11):
-            return (index - 9) * 80, 101, 72, 45
-        if index == 12:
-            return 3 * 80, 86, 72, 34
-        if index == 13:
-            return 4 * 80, 86, 72, 34
-        if index == 14:
-            return 3 * 80 + 40, 122, 72, 34
-        return index % 5 * 80, index // 5 * 50 + (8 if index >= 15 else 0), 72, 45
+    def arrange(self):
+        width = self.root.winfo_screenwidth()
+        height = self.root.winfo_screenheight()
+        scale = max(1, min(self.scale.get(), (width - 480) // 320, (height - 200) // 240))
+        portrait = scale == 1 and (height >= 920 or width < 800)
+        self.display.configure(width=320 * scale, height=240 * scale)
+        self.bezel.grid(row=0, column=0, padx=(0, 0 if portrait else 18))
+        self.keypad.grid(row=int(portrait), column=int(not portrait), pady=(8 if portrait else 0, 0))
+        self.message.configure(wraplength=380 if portrait else 700)
+        self.draw_frame()
+        self.focus_display()
 
     def scale_changed(self, *_):
         value = self.scale.get()
         if value in (1, 2, 3):
             self.save_settings(replace(self.settings, scale=value))
-            width = self.latest_frame.width if self.latest_frame else 320
-            height = self.latest_frame.height if self.latest_frame else 240
-            self.root.geometry(
-                f"{min(width * value + 474, self.root.winfo_screenwidth() - 40)}x"
-                f"{min(max(height * value, 526) + 190, self.root.winfo_screenheight() - 60)}")
-            self.draw_frame()
+            self.arrange()
 
     def save_settings(self, settings):
         try:
@@ -402,7 +365,12 @@ class App:
 
     def setup_hint(self, event):
         if self.session and self.session.is_alive:
-            self.hint.set("Stop the running calculator to change firmware in Setup.")
+            self.hint.set("Stop the calculator to change firmware.")
+            self.message.configure(textvariable=self.hint)
+
+    def show_status(self):
+        color = "#ffcf90" if self.ready and not self.persistent else MUTED
+        self.message.configure(textvariable=self.status, fg=color)
 
     def setup(self):
         self.release_keys()
@@ -428,8 +396,8 @@ class App:
 
     def set_release(self, release):
         self.root.title(f"Evo · {release.board}" if release else "Evo")
-        self.firmware_label.set(f"{release.model.stem}  ·  OS {release.version}"
-                                if release else "NATIVE FIRMWARE · unidentified build")
+        self.firmware_label.set(f"{release.model.target}  ·  OS {release.version}"
+                                if release else "Unidentified firmware")
         self.legends = {}
         if release and release.model.target == "83FR":
             self.legends = FRENCH_71 if release.french_top_row else FRENCH_70
@@ -470,7 +438,6 @@ class App:
         self.setup_button.configure(state="disabled")
         self.stop_button.configure(state="normal")
         self.status.set("Starting firmware…")
-        self.hint.set("Inputs are read-only; firmware writes use a private working copy.")
 
     def send_keys(self, events):
         if not self.ready or self.paused or not self.session:
@@ -560,19 +527,26 @@ class App:
             self.mouse = None
 
     def pointer_move(self, event):
-        label = self.hit_key(event.x, event.y)
+        self.set_hover(self.hit_key(event.x, event.y))
+
+    def set_hover(self, label):
+        if self.hover == label:
+            return
+        self.hover = label
+        self.keypad.configure(cursor="hand2" if label else "")
+        self.paint_keys()
         if label:
             primary, second = self.legend(label)
             hosts = [host for host, target in (HOST | self.settings.shortcuts).items()
                      if target == label]
             self.hint.set(f"{primary}  ·  Keyboard: {', '.join(hosts[:3])}"
                           + (f"  ·  2ND: {second}" if second else ""))
+            self.message.configure(textvariable=self.hint, fg=MUTED)
+        else:
+            self.show_status()
 
     def paint_keys(self):
-        for label in self.key_rects:
-            self.keypad.itemconfigure(self.key_items[label],
-                                     fill="#53768b" if self.key_state.counts[label]
-                                     else self.key_fills[label])
+        desktop_keypad.paint_keys(self, self.hover)
 
     def pause(self):
         if not self.session or not self.ready:
@@ -645,18 +619,21 @@ class App:
         messagebox.showerror("Evo", message, parent=self.root)
 
     def draw_frame(self):
+        width = int(self.display["width"])
+        height = int(self.display["height"])
+        self.display.delete("all")
         if self.latest_frame is None:
+            self.effective_scale.set(f"320 × 240 · {width // 320}×")
+            self.display.create_text(width // 2, height // 2, text="Press Start to power on",
+                                     fill=MUTED, font=("DejaVu Sans", -14))
             return
         frame = self.latest_frame
-        width = max(1, self.display.winfo_width() - 2)
-        height = max(1, self.display.winfo_height() - 2)
         scale = max(1, min(self.scale.get(), width // frame.width, height // frame.height))
         self.effective_scale.set(
             f"{frame.width} × {frame.height} · {scale}×"
             + (f" shown ({self.scale.get()}× requested)" if scale != self.scale.get() else " pixels"))
         ppm = f"P6\n{frame.width} {frame.height}\n255\n".encode() + frame.rgb
         self.image = tk.PhotoImage(data=ppm, format="PPM").zoom(scale)
-        self.display.delete("all")
         self.display.create_image(width // 2, height // 2, image=self.image)
 
     def capture(self):
@@ -723,7 +700,7 @@ class App:
                     self.status.set("Running · flash retained" if self.persistent
                                     else "Running · flash discarded on stop")
                     self.pause_button.configure(state="normal", text="Pause")
-                    self.hint.set("At Information, press Enter. Follow the firmware's diagnostic menu to Home.")
+                    self.show_status()
                     self.display.focus_set()
                 elif event.kind == "paused":
                     self.pause_pending = False
@@ -743,6 +720,7 @@ class App:
                 elif event.kind == "stopped":
                     self.release_keys()
                     self.ready = False
+                    self.show_status()
                     self.paused = False
                     self.pause_pending = False
                     self.session_deadline = None
@@ -768,7 +746,9 @@ class App:
             if remaining <= 60 and not self.expiry_warning:
                 self.expiry_warning = True
                 self.clock_label.configure(fg="#ffb5a4")
-                self.hint.set("Session limit approaching: QEMU will stop; unsaved RAM is not a snapshot.")
+                self.hint.set("Session ending soon. Stop will discard unsaved RAM.")
+                self.status.set(self.hint.get())
+                self.show_status()
 
 
 def main() -> int:

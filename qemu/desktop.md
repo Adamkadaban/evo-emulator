@@ -81,8 +81,13 @@ worktree while using this development installation.
 
 ## Input and display
 
-Click calculator keys or use the existing [native key bindings](keypad.md).
-Keyboard opens the shortcut reference and lets you reassign host keys.
+The default **View > Calculator** layout puts the native 320 × 240 display
+above the keypad. Choose **Wide** at 2× or 3× to put the keypad beside the
+display. Evo remembers your choice. On smaller screens it uses the largest
+whole-number scale that fits and moves the keypad to the side if needed.
+
+Click a key or use the [keyboard](keypad.md). Hover over a key to see its
+shortcut. **View > Keyboard shortcuts** lets you reassign host keys.
 Letters press calculator buttons; they are not pasted text or host-side
 Python input. Shifted punctuation is translated into the correct calculator
 button without leaving host Shift held.

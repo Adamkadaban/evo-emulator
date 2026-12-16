@@ -13,7 +13,7 @@ class Settings:
     flash: str = ""
     security: str = ""
     sfdp: str = ""
-    scale: int = 2
+    scale: int = 1
     persist_flash: bool = True
     shortcuts: dict[str, str] = field(default_factory=dict)
 
