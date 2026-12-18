@@ -196,21 +196,45 @@ static void fotg_host_irq(void *opaque, int number, int level)
     }
 }
 
+static void fotg_packet_result(EvoFOTG210 *s, const char *status,
+                               const uint8_t *data, unsigned length);
+
+static void fotg_end_session(EvoFOTG210 *s)
+{
+    memset(s->fifo, 0, sizeof(s->fifo));
+    s->setup_valid = false;
+    s->setup_pos = 0;
+    s->cx_done = s->cx_stall = false;
+    s->control_active = false;
+    s->control_address = s->control_remaining = 0;
+    s->dma_active = false;
+    memset(s->vdma, 0, sizeof(s->vdma));
+    REG(s, 0x104) = 0;
+    REG(s, 0x144) = REG(s, 0x148) = REG(s, 0x14c) = 0;
+    REG(s, 0x150) = REG(s, 0x154) = 0;
+    for (unsigned i = 0; i < FOTG_ENDPOINTS; i++) {
+        REG(s, 0x160 + i * 4) &= ~0x8000U;
+    }
+    REG(s, 0x1c8) &= ~1U;
+    for (unsigned i = 0; i < ARRAY_SIZE(s->vdma); i++) {
+        REG(s, 0x300 + i * 8) &= ~1U;
+    }
+    REG(s, 0x328) = 0;
+}
+
 static void fotg_device_reset(EvoFOTG210 *s)
 {
+    /* Reset the controller, not the external cable or its VBUS supply. */
+    fotg_end_session(s);
     memset(&REG(s, 0x100), 0, sizeof(s->registers) - 0x100);
     REG(s, 0x114) = 1;
     REG(s, 0x130) = 7;
     REG(s, 0x134) = 0x3f;
     REG(s, 0x138) = 0xf00ff;
     REG(s, 0x13c) = 0xfff;
-    memset(s->fifo, 0, sizeof(s->fifo));
-    s->setup_valid = false;
-    s->setup_pos = 0;
-    s->cx_done = s->cx_stall = false;
-    s->control_active = false;
-    s->dma_active = false;
-    memset(s->vdma, 0, sizeof(s->vdma));
+    if (s->host_result) {
+        fotg_packet_result(s, "disconnected", NULL, 0);
+    }
 }
 
 static void fotg_reset_done(void *opaque)
@@ -504,7 +528,7 @@ void evo_fotg210_host_packet(EvoFOTG210 *s, const char *packet, Error **errp)
     const char *token, *hex;
     uint8_t data[FOTG_PACKET_LIMIT];
     int64_t endpoint, address, requested;
-    unsigned length;
+    unsigned length, mps = FOTG_PACKET_LIMIT;
     bool in;
     int index;
     EvoUSBBuffer *fifo;
@@ -561,33 +585,17 @@ void evo_fotg210_host_packet(EvoFOTG210 *s, const char *packet, Error **errp)
             return;
         } else if (!strcmp(token, "reset")) {
             if (!s->attached || !(REG(s, 0x100) & 0x20) ||
+                (REG(s, 0x100) & FOTG_SFRST) ||
                 (REG(s, 0x114) & 1)) {
                 fotg_packet_result(s, "disconnected", NULL, 0);
                 return;
             }
-            memset(s->fifo, 0, sizeof(s->fifo));
-            memset(s->vdma, 0, sizeof(s->vdma));
-            s->setup_valid = s->dma_active = s->cx_done = s->cx_stall = false;
-            s->control_active = false;
-            REG(s, 0x104) = 0;
-            REG(s, 0x144) = REG(s, 0x148) = 0;
-            REG(s, 0x1c8) &= ~1U;
-            for (unsigned i = 0; i < 5; i++) {
-                REG(s, 0x300 + i * 8) &= ~1U;
-            }
-            REG(s, 0x328) = 0;
+            fotg_end_session(s);
             REG(s, 0x14c) = 1;
         } else {
             s->attached = !strcmp(token, "attach");
             if (!s->attached) {
-                s->control_active = s->setup_valid = false;
-                s->dma_active = false;
-                REG(s, 0x1c8) &= ~1U;
-                memset(s->fifo, 0, sizeof(s->fifo));
-                memset(s->vdma, 0, sizeof(s->vdma));
-                for (unsigned i = 0; i < 5; i++) {
-                    REG(s, 0x300 + i * 8) &= ~1U;
-                }
+                fotg_end_session(s);
                 REG(s, 0x84) |= 0x40;
             }
         }
@@ -597,7 +605,8 @@ void evo_fotg210_host_packet(EvoFOTG210 *s, const char *packet, Error **errp)
     }
     in = !strcmp(token, "in");
     if ((!in && strcmp(token, "out") && strcmp(token, "setup")) ||
-        (in && (length || requested != FOTG_PACKET_LIMIT)) ||
+        (in && (length || !requested ||
+                (!endpoint && requested != FOTG_PACKET_LIMIT))) ||
         (!in && requested) ||
         (!strcmp(token, "setup") && (endpoint || length != 8))) {
         error_setg(errp, "Invalid USB token or payload shape");
@@ -647,9 +656,9 @@ void evo_fotg210_host_packet(EvoFOTG210 *s, const char *packet, Error **errp)
         return;
     }
     if (endpoint) {
-        unsigned mps = REG(s, (in ? 0x160 : 0x180) +
-                           (endpoint - 1) * 4) & 0x7ff;
-        if (!mps || mps > FOTG_PACKET_LIMIT || (!in && length > mps)) {
+        mps = REG(s, (in ? 0x160 : 0x180) + (endpoint - 1) * 4) & 0x7ff;
+        if (!mps || mps > FOTG_PACKET_LIMIT ||
+            (in ? requested < mps : length > mps)) {
             fotg_packet_result(s, "unsupported-max-packet", NULL, 0);
             return;
         }
@@ -684,10 +693,7 @@ void evo_fotg210_host_packet(EvoFOTG210 *s, const char *packet, Error **errp)
             }
             fotg_packet_result(s, "nak", NULL, 0);
         } else {
-            unsigned mps = endpoint ?
-                (REG(s, 0x160 + (endpoint - 1) * 4) & 0x7ff) :
-                FOTG_PACKET_LIMIT;
-            unsigned count = MIN(fifo->length, MIN(mps, FOTG_PACKET_LIMIT));
+            unsigned count = MIN(fifo->length, mps);
 
             fotg_packet_result(s, "ack", fifo->data, count);
             fifo->length -= count;
@@ -717,7 +723,7 @@ void evo_fotg210_host_packet(EvoFOTG210 *s, const char *packet, Error **errp)
         memcpy(fifo->data + fifo->length, data, length);
         fifo->length += length;
         fifo->zlp = length == 0;
-        fifo->short_packet = length < FOTG_PACKET_LIMIT;
+        fifo->short_packet = length < mps;
         if (!endpoint) {
             s->control_remaining = length < FOTG_PACKET_LIMIT ?
                                    0 : s->control_remaining - length;
@@ -980,6 +986,13 @@ static const char *fotg_packet_write_reason(EvoFOTG210 *s, hwaddr offset,
         return value & ~0xfffU ? "fotg-group2-bits" : NULL;
     case 0x150: case 0x154:
         return value & ~0xffU ? "fotg-zlp-endpoint-bits" : NULL;
+    case 0x1b0: case 0x1b4: case 0x1b8: case 0x1bc:
+        /* On OFF the OS sets FIFO reset by reading back the byte count
+         * and ORing in bit 12. The count itself is read-only. */
+        if (value == (0x1000U | s->fifo[(offset - 0x1b0) / 4].length)) {
+            return NULL;
+        }
+        return fotg_write_reason(offset, value);
     case 0x1ac:
         for (unsigned i = 0; i < 4; i++) {
             unsigned config = (value >> (8 * i)) & 0xff;

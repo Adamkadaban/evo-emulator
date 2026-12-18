@@ -456,6 +456,13 @@ class TestGetFlows(unittest.TestCase):
         entries = et.list_directory(transport)
         self.assertEqual(entries, [{"type": 15, "size": 10, "mem": False, "tokName": b"\x00\xe8\x00\x00"}])
 
+    def test_directory_error_after_partial_data_preserves_device_code(self):
+        transport = self._scripted_get(b"\xbf")
+        transport._replies[-1] = et.make_packet(5, "E", b"IN")
+        with self.assertRaises(et.TransferError) as caught:
+            et.list_directory(transport)
+        self.assertEqual(caught.exception.code, b"IN")
+
     def test_read_variable_returns_raw_cbor_bytes(self):
         raw = et.cbor_bytes(b"hello")
         transport = self._scripted_get(raw)

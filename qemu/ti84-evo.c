@@ -123,6 +123,7 @@ static const EvoProfileRegister evo_gpio_registers[] = {
 #define EVO_GPIO_BOTH 9
 #define EVO_GPIO_POLARITY 10
 #define EVO_GPIO_PINS 0x1fff
+#define EVO_USB_CHARGE_N (1u << 9)
 #define EVO_BATTERY_SENSE (1u << 11)
 /* Firmware samples after 327 ticks of its declared 32768-Hz timer. */
 #define EVO_BATTERY_SETTLE_LIMIT_NS 9979248
@@ -159,6 +160,8 @@ static const EvoProfileRegister evo_secctl_experiment_registers[] = {
 #define EVO_SECCTL_EXPERIMENT_BUDGET 512
 
 static bool evo_update_control_clock(Ti84EvoMachineState *s, bool propagate);
+static uint32_t evo_gpio_sample(Ti84EvoMachineState *s);
+static void evo_gpio_edges(Ti84EvoMachineState *s, uint32_t before);
 static void evo_gpio_irq(void *opaque);
 static void evo_power_wake_update(Ti84EvoMachineState *s);
 
@@ -298,6 +301,7 @@ struct Ti84EvoMachineState {
     char *fotg_profile;
     EvoFOTG210 *fotg;
     bool fotg_reset_registered;
+    bool usb_charging;
 };
 
 static MemTxResult evo_unsupported_access(Ti84EvoMachineState *s,
@@ -1777,10 +1781,27 @@ static char *evo_get_usb_packet(Object *object, Error **errp)
     return evo_fotg210_host_result(TI84_EVO_MACHINE(object)->fotg);
 }
 
+static bool evo_get_usb_charging(Object *object, Error **errp)
+{
+    return TI84_EVO_MACHINE(object)->usb_charging;
+}
+
+static void evo_set_usb_charging(Object *object, bool value, Error **errp)
+{
+    Ti84EvoMachineState *s = TI84_EVO_MACHINE(object);
+    uint32_t before = s->gpio_full ? evo_gpio_sample(s) : 0;
+
+    s->usb_charging = value;
+    if (s->gpio_full) {
+        evo_gpio_edges(s, before);
+    }
+}
+
 static void evo_set_usb_packet(Object *object, const char *value, Error **errp)
 {
     Ti84EvoMachineState *s = TI84_EVO_MACHINE(object);
     bool was_attached = evo_fotg210_attached(s->fotg);
+    uint32_t before = s->gpio_full ? evo_gpio_sample(s) : 0;
 
     if (!evo_ftcpd210_supports_usb_host(s->tcpc)) {
         error_setg(errp, "USB packet ingress requires local TCPCI");
@@ -1789,6 +1810,9 @@ static void evo_set_usb_packet(Object *object, const char *value, Error **errp)
     evo_fotg210_host_packet(s->fotg, value, errp);
     if (was_attached != evo_fotg210_attached(s->fotg)) {
         evo_ftcpd210_usb_host(s->tcpc, evo_fotg210_attached(s->fotg));
+        if (s->gpio_full) {
+            evo_gpio_edges(s, before);
+        }
     }
 }
 
@@ -1988,8 +2012,17 @@ static void evo_set_timer_profile(Object *object, const char *value,
 
 static uint32_t evo_gpio_sample(Ti84EvoMachineState *s)
 {
+    uint32_t inputs = s->gpio_inputs;
+
+    /*
+     * OS 7.0 reports charging when virtual pad 9 is low. Keep the external
+     * pad levels intact so unplugging releases only the USB contribution.
+     */
+    if (s->usb_charging && evo_fotg210_attached(s->fotg)) {
+        inputs &= ~EVO_USB_CHARGE_N;
+    }
     return (s->gpio_value[0] & s->gpio_value[1]) |
-           (s->gpio_inputs & ~s->gpio_value[1]);
+           (inputs & ~s->gpio_value[1]);
 }
 
 static uint32_t evo_gpio_raw(Ti84EvoMachineState *s)
@@ -3404,6 +3437,12 @@ static void evo_class_init(ObjectClass *oc, const void *data)
                                   evo_get_fotg_profile, evo_set_fotg_profile);
     object_class_property_add_str(oc, "x-usb-host-packet",
                                   evo_get_usb_packet, evo_set_usb_packet);
+    object_property_set_default_bool(
+        object_class_property_add_bool(oc, "x-usb-charging",
+                                       evo_get_usb_charging, evo_set_usb_charging),
+        true);
+    object_class_property_set_description(oc, "x-usb-charging",
+        "An attached virtual USB host pulls logical GPIO9 low for charging");
     object_class_property_set_description(oc, "x-fotg-profile",
         "Explicit disconnected FOTG210 initialization slice and IRQ16; "
         "synthetic revision/resources, native EHCI, no transfers");

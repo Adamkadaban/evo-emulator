@@ -200,6 +200,8 @@ def send_and_wait(transport: Transport, seq: int, pkt_type: str, data: bytes = b
 def recv_and_ack(transport: Transport, timeout_ms: int = DEFAULT_TIMEOUT_MS) -> tuple[int, str, bytes]:
     seq, ptype, data = parse_packet(transport.read(timeout_ms))
     transport.write(make_packet(seq, "Y"), timeout_ms)
+    if ptype == "E":
+        raise TransferError(f"device error during GET seq {seq}: {_error_text(data)}", code=data)
     return seq, ptype, data
 
 def cbor_uint(n: int) -> bytes: return _major_header(0, n)
