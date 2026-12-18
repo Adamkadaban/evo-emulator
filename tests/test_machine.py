@@ -330,6 +330,21 @@ class MachineTests(unittest.TestCase):
             machine.io("writel 0x30001000 0xabcdef12")
             self.assertEqual(int(machine.io("readl 0x20001000"), 0), 0xABCDEF12)
 
+    def test_sram_bank_edges_survive_warm_reset_not_a_new_machine(self):
+        edges = [0x20000000 + bank * 0x80000 + offset
+                 for bank in range(3) for offset in (0, 0x7fffc)]
+        with Machine(self.flash) as machine:
+            for address in edges:
+                machine.io(f"writel {address:#x} {address:#x}")
+            machine.command("system_reset")
+            machine.command("query-status")
+            for address in edges:
+                for view in (address, address + 0x10000000):
+                    self.assertEqual(int(machine.io(f"readl {view:#x}"), 0), address)
+        with Machine(self.flash) as machine:
+            for address in edges:
+                self.assertEqual(int(machine.io(f"readl {address:#x}"), 0), 0)
+
     def test_system_reset_restores_cpu_entry(self):
         with self.flash.open("r+b") as output:
             output.seek(0x200)
@@ -352,6 +367,7 @@ class MachineTests(unittest.TestCase):
             registers = machine.command("human-monitor-command", {"command-line": "info registers"})
             self.assertRegex(registers, r"R13=30004000")
             self.assertRegex(registers, r"R15=00000200")
+            self.assertEqual(int(machine.io("readl 0x20001000"), 0), 0x12345678)
 
     def test_unmodified_instructions_reach_reported_unsupported_device(self):
         before = hashlib.sha256(self.flash.read_bytes()).digest()
@@ -2239,6 +2255,7 @@ class MachineTests(unittest.TestCase):
 
     def test_watchdog_system_reset_action_resets_devices_not_just_status(self):
         with self.watchdog_machine() as machine:
+            machine.io("writel 0x2017fffc 0x12345678")
             machine.command("cont")
             machine.events.clear()
             self.watchdog_start(machine, 1, 0x13)
@@ -2253,6 +2270,7 @@ class MachineTests(unittest.TestCase):
             self.assertEqual(self.watchdog_read(machine, 12), 0)
             self.assertEqual(self.watchdog_read(machine, 16), 0)
             self.assertEqual(self.watchdog_read(machine, 0), 0)
+            self.assertEqual(int(machine.io("readl 0x2017fffc"), 0), 0x12345678)
 
     def test_watchdog_zero_reload_respects_qemu_action_and_fires_once(self):
         with self.watchdog_machine() as machine:

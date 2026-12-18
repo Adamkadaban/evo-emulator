@@ -198,6 +198,7 @@ class GuestObserver:
         self.limits = limits or Limits()
         self._lock = RLock()
         self._records = deque(maxlen=self.limits.records)
+        self._last_reset = None
         self._register_samples = deque(maxlen=self.limits.records)
         self._sample_count = 0
         self._counts = Counter()
@@ -347,22 +348,35 @@ class GuestObserver:
                         and type(microseconds) is int and 0 <= microseconds < 1000000):
                     fields["qmp_timestamp"] = {"seconds": seconds, "microseconds": microseconds}
             if name in ("RESET", "SHUTDOWN"):
+                guest = _bool(data.get("guest"))
                 reason = _text(data.get("reason"))
+                unavailable = None
+                if "reason" not in data:
+                    unavailable = f"QMP omitted {name} reason"
+                elif not reason or not reason.strip():
+                    reason = None
+                    unavailable = f"QMP supplied an invalid {name} reason"
+                elif len(data["reason"]) > len(reason):
+                    unavailable = f"Full QMP {name} reason unavailable (truncated)"
+                if (("guest" in data and guest is None)
+                        or ("reason" in data and reason is None)):
+                    self._counts["malformed_qmp"] += 1
+                if name == "RESET":
+                    self._state = unavailable_state("RESET invalidated earlier register observation")
+                    if guest is True:
+                        self._counts["guest_resets"] += 1
+                elif guest is True and reason == "guest-reset":
+                    self._counts["guest_reset_requests"] += 1
                 fields.update(
-                    guest=_bool(data.get("guest")), reason=reason,
-                    reason_unavailable=None if reason else "QMP omitted reset/shutdown reason",
+                    guest=guest, reason=reason, reason_unavailable=unavailable,
                     physical_reset_cause=None,
                     physical_reset_cause_unavailable=(
                         "QMP reason is a QEMU request cause, not an MCU reset register"))
-                if name == "RESET":
-                    self._state = unavailable_state("RESET invalidated earlier register observation")
-                    if fields["guest"] is True:
-                        self._counts["guest_resets"] += 1
-                elif fields["guest"] is True and reason == "guest-reset":
-                    self._counts["guest_reset_requests"] += 1
             elif name == "WATCHDOG":
                 fields["action"] = _text(data.get("action"))
-            self._record("qmp_" + name.lower(), "qmp", **fields)
+            record = self._record("qmp_" + name.lower(), "qmp", **fields)
+            if name == "RESET":
+                self._last_reset = record
 
     def observe_registers(self, text: str, *, phase: str | None = None) -> dict:
         """Record an already-received HMP sample of the active CPU, not both banks."""
@@ -476,6 +490,7 @@ class GuestObserver:
                 "classification": classification, "labels": labels,
                 "bug_confirmed": False,
                 "counts": counts,
+                "last_reset": deepcopy(self._last_reset) if counts.get("qmp_reset") else None,
                 "guest_state": self._state.copy(),
                 "guest_state_scope": "last supplied sample, not necessarily failure-time state",
                 "records": deepcopy(list(self._records)),

@@ -356,6 +356,64 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(report["records"][0]["reason"], "guest-reset")
         self.assertIsNone(report["records"][0]["physical_reset_cause"])
         self.assertIsNone(report["guest_state"]["pc"])
+        observer.observe_registers(registers())
+        report = observer.report(baseline=baseline)
+        self.assertEqual(report["last_reset"]["reason"], "guest-reset")
+        self.assertNotEqual(report["records"][0]["kind"], "qmp_reset")
+        self.assertIsNone(observer.report(baseline=observer.checkpoint())["last_reset"])
+
+    def test_reset_guest_flag_and_request_reason_are_independent(self):
+        for guest, reason in ((False, "host-qmp-system-reset"),
+                              (False, "guest-reset"),
+                              (True, "x" * 256),
+                              (True, "guest-reset")):
+            with self.subTest(guest=guest, reason=reason):
+                observer = GuestObserver()
+                observer.observe_qmp({"event": "RESET", "data": {
+                    "guest": guest, "reason": reason, "extra": "private"}})
+                report = observer.report()
+                record, = report["records"]
+                self.assertIs(record["guest"], guest)
+                self.assertEqual(record["reason"], reason)
+                self.assertIsNone(record["reason_unavailable"])
+                self.assertIsNone(record["physical_reset_cause"])
+                self.assertEqual(report["counts"].get("guest_resets", 0), int(guest))
+                self.assertNotIn("private", json.dumps(report))
+
+    def test_reset_missing_guest_is_not_inferred_from_reason(self):
+        observer = GuestObserver()
+        observer.observe_qmp({"event": "RESET", "data": {"reason": "guest-reset"}})
+        report = observer.report()
+        self.assertIsNone(report["records"][0]["guest"])
+        self.assertEqual(report["records"][0]["reason"], "guest-reset")
+        self.assertEqual(report["counts"], {"qmp_reset": 1})
+        self.assertEqual(report["classification"], "reset_observed")
+
+    def test_invalid_reset_metadata_keeps_reset_and_valid_fields(self):
+        for data, guest, reason in (
+            ({"guest": 1, "reason": "guest-reset"}, None, "guest-reset"),
+            ({"guest": "private", "reason": {"private": True}}, None, None),
+            ({"guest": True, "reason": None}, True, None),
+            ({"guest": False, "reason": ""}, False, None),
+            ({"guest": False, "reason": "  "}, False, None),
+        ):
+            with self.subTest(data=data):
+                observer = GuestObserver()
+                observer.observe_registers(registers())
+                observer.observe_qmp({"event": "RESET", "data": data})
+                report = observer.report()
+                record = report["records"][-1]
+                self.assertEqual(record["kind"], "qmp_reset")
+                self.assertIs(record["guest"], guest)
+                self.assertEqual(record["reason"], reason)
+                if reason is None:
+                    self.assertIn("invalid", record["reason_unavailable"])
+                self.assertEqual(report["counts"]["qmp_reset"], 1)
+                self.assertEqual(report["counts"]["malformed_qmp"], 1)
+                self.assertEqual(report["counts"].get("guest_resets", 0), int(guest is True))
+                self.assertTrue(report["capture_incomplete"])
+                self.assertIsNone(report["guest_state"]["pc"])
+                self.assertNotIn("private", json.dumps(report))
 
     def test_missing_reset_reason_is_not_invented_from_watchdog(self):
         observer = GuestObserver()
@@ -363,7 +421,7 @@ class EvidenceTests(unittest.TestCase):
         observer.observe_qmp({"event": "RESET"})
         report = observer.report()
         self.assertIsNone(report["records"][-1]["reason"])
-        self.assertTrue(report["records"][-1]["reason_unavailable"])
+        self.assertIn("omitted", report["records"][-1]["reason_unavailable"])
         self.assertEqual(report["classification"], "reset_observed")
         self.assertIn("watchdog_observed", report["labels"])
 
@@ -378,10 +436,12 @@ class EvidenceTests(unittest.TestCase):
         observer = GuestObserver()
         observer.observe_qmp([])
         observer.observe_qmp({"event": "RESET", "data": []})
-        observer.observe_qmp({"event": "RESET", "data": {"reason": "x" * 10000}})
+        observer.observe_qmp({"event": "RESET", "data": {"reason": "x" * 256 + "private" * 1000}})
         report = observer.report()
         self.assertEqual(report["counts"]["malformed_qmp"], 2)
-        self.assertEqual(len(report["records"][-1]["reason"]), 256)
+        self.assertEqual(report["records"][-1]["reason"], "x" * 256)
+        self.assertNotIn("private", json.dumps(report))
+        self.assertIn("truncated", report["records"][-1]["reason_unavailable"])
         self.assertTrue(report["capture_incomplete"])
 
     def test_qmp_timestamp_is_bounded_and_not_a_guest_cycle_counter(self):
