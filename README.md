@@ -48,6 +48,12 @@ its matching security-bank and SFDP files. A TI update bundle alone is not
 enough, though the [offline composer](docs/firmware-composer.md) can combine a
 compatible flash image with a supported update bundle.
 
+[rEVOluTIon](https://github.com/Adamkadaban/rEVOluTIon#dump-readable-flash)
+can dump the readable OS, app, and platform regions from your calculator over
+USB without an SPI flash programmer. This partial dump omits BL2 and does
+not replace the complete flash image, security banks, or SFDP file required
+to run the emulator.
+
 ## Build and run
 
 On **Windows x64**, follow the [MSYS2 UCRT64 instructions](docs/desktop.md#windows-x64)
