@@ -19,6 +19,8 @@ USB/CDC code lives in usb_host.py.
 
 from __future__ import annotations
 import dataclasses
+import hashlib
+import json
 import struct
 import time
 from typing import Protocol
@@ -197,9 +199,13 @@ def send_and_wait(transport: Transport, seq: int, pkt_type: str, data: bytes = b
         last = TransferError(f"unexpected reply type {rtype!r}")
     raise TransferError(f"{pkt_type!r} seq {seq} not ack'd after {max_retries} attempts: {last}")
 
-def recv_and_ack(transport: Transport, timeout_ms: int = DEFAULT_TIMEOUT_MS) -> tuple[int, str, bytes]:
+def recv_and_ack(transport: Transport, timeout_ms: int = DEFAULT_TIMEOUT_MS,
+                 *, receive_link: KermitLink | None = None) -> tuple[int, str, bytes]:
     seq, ptype, data = parse_packet(transport.read(timeout_ms))
-    transport.write(make_packet(seq, "Y"), timeout_ms)
+    # A GET switches sender and receiver. Without our receive parameters the
+    # calculator can send a literal '~' that our decoder treats as a run.
+    ack = build_send_init(receive_link) if ptype == "S" and receive_link else b""
+    transport.write(make_packet(seq, "Y", ack), timeout_ms)
     if ptype == "E":
         raise TransferError(f"device error during GET seq {seq}: {_error_text(data)}", code=data)
     return seq, ptype, data
@@ -495,7 +501,7 @@ def _kermit_get(transport: Transport, resource: str, link: KermitLink | None = N
         if time.monotonic() >= deadline:
             raise TransferError(f"GET exceeded its {deadline_s}s overall deadline")
     check_deadline()
-    _, ptype, _ = recv_and_ack(transport, timeout_ms)
+    _, ptype, _ = recv_and_ack(transport, timeout_ms, receive_link=link)
     if ptype != "S":
         raise TransferError(f"expected device 'S' packet, got {ptype!r}")
     for expected in ("F", "A"):
@@ -528,6 +534,31 @@ def list_directory(transport: Transport, link: KermitLink | None = None, timeout
         if not isinstance(item, dict) or not {"type", "size", "mem", "tokName"} <= item.keys():
             raise TransferError("Malformed directory entry")
     return parsed["data"]
+
+def memory_summary(transport: Transport) -> dict:
+    """Compare OS counters and the object size distribution, not RAM contents."""
+    resource = "hh01/get/hh01/inf/res?name=dynamicinfo"
+    counters = cbor_loads(_kermit_get(transport, resource))
+    if not isinstance(counters, dict) or any(
+            type(counters.get(k)) is not int or counters[k] < 0 for k in ("ram", "archive")):
+        raise TransferError("Invalid OS free-space counters")
+
+    layout = []
+    for item in list_directory(transport):
+        kind, archived, size = item["type"], item["mem"], item["size"]
+        if (type(kind) is not int or kind < 0 or type(archived) is not bool
+                or type(size) is not int or size < 0):
+            raise TransferError("Invalid directory storage metadata")
+        layout.append((kind, archived, size))
+    encoded = json.dumps(sorted(layout), separators=(",", ":")).encode("ascii")
+    return {
+        "free_ram_bytes": counters["ram"],
+        "free_archive_bytes": counters["archive"],
+        "object_count": len(layout),
+        "ram_object_bytes": sum(size for _, archived, size in layout if not archived),
+        "archive_object_bytes": sum(size for _, archived, size in layout if archived),
+        "object_layout_sha256": hashlib.sha256(encoded).hexdigest(),
+    }
 
 def read_variable(transport: Transport, tok_name: bytes, type_id: int, link: KermitLink | None = None, timeout_ms: int = DEFAULT_TIMEOUT_MS, max_frames: int = 256, deadline_s: float = DEFAULT_DEADLINE_S) -> bytes:
     # raw CBOR readback of an existing variable; transfer only, no execution claim

@@ -424,9 +424,9 @@ class TestNativeReadback(unittest.TestCase):
 
 
 class TestGetFlows(unittest.TestCase):
-    def _directory_cbor(self):
+    def _directory_cbor(self, size=10):
         entry = (et.cbor_map_begin() + et.cbor_text("type") + et.cbor_uint(15)
-                 + et.cbor_text("size") + et.cbor_uint(10) + et.cbor_text("mem") + bytes([0xF4])
+                 + et.cbor_text("size") + et.cbor_uint(size) + et.cbor_text("mem") + bytes([0xF4])
                  + et.cbor_text("tokName") + et.cbor_bytes(b"\x00\xe8\x00\x00") + et.cbor_break())
         return (et.cbor_map_begin() + et.cbor_text("data") + et.cbor_array_begin()
                 + entry + et.cbor_break() + et.cbor_break())
@@ -455,6 +455,41 @@ class TestGetFlows(unittest.TestCase):
         transport = self._scripted_get(self._directory_cbor())
         entries = et.list_directory(transport)
         self.assertEqual(entries, [{"type": 15, "size": 10, "mem": False, "tokName": b"\x00\xe8\x00\x00"}])
+
+    def test_directory_negotiates_repeat_quoting_when_device_becomes_sender(self):
+        # 382 is 0x017e: its low byte is also the Kermit repeat marker.
+        transport = self._scripted_get(self._directory_cbor(size=382))
+        self.assertEqual(et.list_directory(transport)[0]["size"], 382)
+        seq, kind, params = et.parse_packet(transport.writes[6])
+        self.assertEqual((seq, kind), (0, "Y"))
+        self.assertEqual(params[8], ord("~"))
+        self.assertTrue(all(not et.parse_packet(f)[2] for f in transport.writes[7:]))
+
+    def test_memory_summary_ignores_names_and_order_but_counts_storage(self):
+        counters = b"\xa2\x63ram\x18\x64\x67archive\x18\xc8"
+
+        def summary(entries):
+            transport = self._scripted_get(counters)
+            directory = b"\xa1\x64data\x9f" + b"".join(entries) + b"\xff"
+            transport._replies.extend(self._scripted_get(directory)._replies)
+            return et.memory_summary(transport)
+
+        ram = b"\xa4\x64type\x0f\x64size\x0a\x63mem\xf4\x67tokName\x41A"
+        archived = b"\xa4\x64type\x05\x64size\x14\x63mem\xf5\x67tokName\x41B"
+        result = summary([ram, archived])
+        self.assertEqual(result["free_ram_bytes"], 100)
+        self.assertEqual(result["free_archive_bytes"], 200)
+        self.assertEqual(result["ram_object_bytes"], 10)
+        self.assertEqual(result["archive_object_bytes"], 20)
+        self.assertEqual(result, summary([archived, ram[:-1] + b"C"]))
+        self.assertNotEqual(result["object_layout_sha256"],
+                            summary([ram, ram])["object_layout_sha256"])
+        with self.assertRaisesRegex(et.TransferError, "storage metadata"):
+            summary([ram.replace(b"\xf4", b"\x00")])
+
+    def test_memory_summary_requires_both_free_space_counters(self):
+        with self.assertRaisesRegex(et.TransferError, "free-space counters"):
+            et.memory_summary(self._scripted_get(b"\xa1\x63ram\x00"))
 
     def test_directory_error_after_partial_data_preserves_device_code(self):
         transport = self._scripted_get(b"\xbf")

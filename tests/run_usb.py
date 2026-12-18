@@ -59,9 +59,22 @@ def main():
                             help="compiler-produced compatible MPY v5 to transfer and read back")
     parser.add_argument("--name", default="FUZ")
     parser.add_argument("--check-python", action="store_true")
+    parser.add_argument("--memory-summary", action="store_true",
+                        help="measure guest OS free space and directory sizes before file transfer")
+    parser.add_argument("--compare-usb-descriptors", type=Path,
+                        help="compare guest enumeration before and after virtual reconnect "
+                             "with a Linux USB descriptors file (read only)")
     args = parser.parse_args()
     if not 20 <= args.seconds <= 180:
         parser.error("--seconds must be 20..180")
+    descriptors = None
+    if args.compare_usb_descriptors is not None:
+        with args.compare_usb_descriptors.open("rb") as stream:
+            descriptors = stream.read(18 + 4096 + 1)
+        if (not 27 <= len(descriptors) <= 18 + 4096 or descriptors[:2] != b"\x12\x01"
+                or descriptors[17] != 1 or descriptors[18:20] != b"\x09\x02"
+                or int.from_bytes(descriptors[20:22], "little") != len(descriptors) - 18):
+            parser.error("Expected one USB device and its complete configuration descriptor")
     source = None
     mpy_object = None
     if args.source is not None:
@@ -133,6 +146,23 @@ def main():
                 host.attach()
                 machine.observe_boundary("before-usb-enumeration")
                 report["usb"] = host.enumerate_cdc()
+                if descriptors is not None:
+                    matches = report["usb_descriptor_matches"] = {}
+                    for phase in ("initial", "reconnected"):
+                        if phase == "reconnected":
+                            machine.observe_boundary("before-usb-reconnect")
+                            host.reconnect()
+                        actual = host.device_descriptor + host.configuration_descriptor
+                        matches[phase] = actual == descriptors
+                        if not matches[phase]:
+                            raise ValueError(f"USB descriptors differ at {phase} enumeration")
+                if args.memory_summary:
+                    machine.observe_boundary("before-memory-summary")
+                    try:
+                        report["memory_summary"] = evo_transfer.memory_summary(host)
+                    finally:
+                        # The directory frames include names; retain only the summary.
+                        host.serial_frames.clear()
                 if source is not None or mpy_object is not None:
                     machine.observe_boundary("before-python-file-transfer")
                     expected = (mpy_object if mpy_object is not None else

@@ -112,6 +112,9 @@ python3 python/run_virtual.py --headless --observe-guest --seconds 30 \
 Use a fresh output directory for each run. When the 30-second timeout expires,
 the command exits with code `124`; check `result.json`, `invocation.json`, and
 `uart.log` inside the output directory.
+`guest_observation.last_reset` retains the latest QEMU reset event even
+when newer trace entries push it out of `records`. Its reason describes
+the QEMU request, not a measured hardware reset cause.
 
 ## Display and input
 
@@ -143,6 +146,9 @@ silently replaced.
 **Closing the window is not a RAM snapshot.** Unsaved RAM is lost when QEMU
 stops. Use the calculator's own sleep flow (**2ND** then **ON**) for
 firmware-controlled sleep.
+In QEMU, a system or watchdog reset retains SRAM until firmware overwrites
+it. Starting a new process creates zeroed SRAM. These are emulator behaviors,
+not measurements of the calculator's power-on state.
 
 Sessions are capped at one hour, with a warning during the final minute. Logs
 and run metadata are written under the app's `runs` directory; inspect logs and
@@ -151,6 +157,42 @@ image.
 
 The lower-level `python/run_virtual.py` script remains available directly if
 you need custom board flags or an external VNC viewer.
+
+## USB comparison
+
+On Linux, compare a TI-84 Evo running OS 7.0 with the virtual board using
+the matching calculator's USB `descriptors` file. Replace `3-9` with its
+USB bus and port path, or use a saved copy of the file.
+
+```sh
+python3 tests/run_usb.py --qemu "$HOME/evo-qemu/build/qemu-system-arm" \
+  --flash firmware/boards/84US-7.0.0.3996/flash.bin \
+  --security firmware/hardware/security-banks.bin \
+  --sfdp firmware/hardware/sfdp.bin --output runs/usb-01 \
+  --compare-usb-descriptors /sys/bus/usb/devices/3-9/descriptors
+```
+
+Use a new output directory. The runner reads the reference once, then
+disconnects and reconnects only the virtual cable. `usb_descriptor_matches`
+in `result.json` reports both comparisons. A mismatch fails the run.
+Matching descriptors do not establish that hardware reset timing matches.
+
+Add `--memory-summary` to record guest free RAM and archive space in
+`result.json` after the startup exercise and before any optional upload.
+`memory_summary.object_layout_sha256` hashes sorted triples of object type,
+archive flag, and byte size, including duplicates. It excludes names and
+contents. A match means the directories have the same size distribution,
+not that the heaps or raw RAM are identical. Compare runs at the same point
+in the same OS build: opening Python can move files between archive and RAM.
+For a physical comparison, `evo_transfer.memory_summary(transport)` accepts
+the same frame transport as `list_directory`. The directory request can
+return the calculator to its home screen. The runner itself uses QEMU only.
+
+With the virtual USB host and extended GPIO profile, attaching the cable
+pulls logical input 9 low to signal charging. Set the `/machine` QMP
+property `x-usb-charging` to `false` to release that input without
+disconnecting USB. OS 7.0 can report either state while connected. This
+models the firmware indication, not battery chemistry or a physical pinout.
 
 ## Desktop tests
 
