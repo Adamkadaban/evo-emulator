@@ -47,6 +47,7 @@ input_spin:
     beq input_spin
 .endif
 .global wait_instruction
+.thumb_func
 wait_instruction:
 .ifdef BOARD_WAKE
     cmp r4, #0
